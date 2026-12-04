@@ -150,8 +150,12 @@ describe("Ground markers, vertical offset & quick-stack (issue #98)", () => {
     ).toBeLessThan(2);
 
     // Offsetting channel A moves its ground flag with the baseline.
+    // The 4ch synthetic capture spans ±2 kV (4000 V), so use a 500 V offset (~12% of scale)
+    // to produce a multi-pixel baseline shift cleanly above rounding noise.
     const before = strip!.getBoundingClientRect().top;
-    useChannelDisplayStore.getState().setOffset("A", 1);
+    act(() => {
+      useChannelDisplayStore.getState().setOffset("A", 500);
+    });
     await settle();
     const after = strip!.getBoundingClientRect().top;
     expect(Math.abs(after - before)).toBeGreaterThan(5);

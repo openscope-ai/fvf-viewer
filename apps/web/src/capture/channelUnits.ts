@@ -272,26 +272,31 @@ export function channelFitRange(
 }
 
 function railEdge(
+  overloadFlag: number | undefined,
   raw: number | undefined,
   windowMin: number,
   windowMax: number,
 ): number | null {
+  if (overloadFlag === 1) return windowMax;
+  if (overloadFlag === 2) return windowMin;
   if (raw === SATURATED_HIGH_RAIL) return windowMax;
   if (raw !== undefined && SATURATED_LOW_RAILS.includes(raw)) return windowMin;
   return null;
 }
 
 /**
- * Display lane for one plotted channel (issue #106): saturated NaN
- * samples are clipped to the stored window edge by rail polarity, so the
- * trace stays visually continuous with the vendor software. The source buffers are
- * never mutated — readout and CSV keep reading NaN/empty.
+ * Display lane for one plotted channel (issue #106 / #378): saturated NaN
+ * samples are clipped to the stored window edge by rail polarity (`overloadFlags`
+ * first, falling back to `.fvf` `rawCounts`), so the trace stays visually
+ * continuous with the vendor software. The source buffers are never mutated —
+ * readout and CSV keep reading NaN/empty.
  */
 export function buildDisplayData(
   data: Float32Array,
   rawCounts: Int32Array | undefined,
   windowMin: number | undefined,
   windowMax: number | undefined,
+  overloadFlags?: Uint8Array,
 ): Float32Array {
   if (
     windowMin === undefined ||
@@ -304,7 +309,12 @@ export function buildDisplayData(
   const display = data.slice();
   for (let i = 0; i < display.length; i += 1) {
     if (Number.isFinite(display[i])) continue;
-    const edge = railEdge(rawCounts?.[i], windowMin, windowMax);
+    const edge = railEdge(
+      overloadFlags?.[i],
+      rawCounts?.[i],
+      windowMin,
+      windowMax,
+    );
     if (edge !== null) display[i] = Math.fround(edge);
   }
   return display;

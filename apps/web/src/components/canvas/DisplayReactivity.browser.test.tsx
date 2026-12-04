@@ -120,6 +120,7 @@ describe("Popover display transforms apply to the canvas (issue #238)", () => {
       "[data-testid='scale-scrub-input']",
     ) as HTMLInputElement;
 
+    await settleFrame();
     const dataBefore = Float32Array.from(uplot.data[1]!);
     const pixelsBefore = uplot.ctx.canvas.toDataURL();
 

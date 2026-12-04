@@ -20,6 +20,7 @@ import {
   formatCanonicalPerDiv,
   normalizeUnit,
 } from "../../capture/channelUnits";
+import { formatNormalizedCaptureTimestamp } from "../../capture/fvfNormalizer";
 import type { ChannelInfo, ParsedCapture } from "../../types/capture";
 
 export interface PhysicalChannelSummary {
@@ -63,47 +64,14 @@ export interface MetadataBannerModel {
   triggerReferenceTooltip: string;
 }
 
-export function formatCaptureTimestamp(timestamp14?: string | null): string {
-  if (!timestamp14 || typeof timestamp14 !== "string") {
-    return "Not recorded";
-  }
-  const trimmed = timestamp14.trim();
-  if (!/^\d{14}$/.test(trimmed)) {
-    return "Not recorded";
-  }
-
-  const hh = trimmed.slice(0, 2);
-  const min = trimmed.slice(2, 4);
-  const ss = trimmed.slice(4, 6);
-  const yyyy = trimmed.slice(6, 10);
-  const mm = trimmed.slice(10, 12);
-  const dd = trimmed.slice(12, 14);
-
-  const hour = Number(hh);
-  const minute = Number(min);
-  const second = Number(ss);
-  const year = Number(yyyy);
-  const month = Number(mm);
-  const day = Number(dd);
-
-  if (
-    year < 1 ||
-    year > 9999 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31 ||
-    hour < 0 ||
-    hour > 23 ||
-    minute < 0 ||
-    minute > 59 ||
-    second < 0 ||
-    second > 59
-  ) {
-    return "Not recorded";
-  }
-
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
+export function formatCaptureTimestamp(
+  timestamp?: string | null,
+  legacyTimestamp14?: string | null,
+): string {
+  return formatNormalizedCaptureTimestamp(
+    timestamp,
+    legacyTimestamp14 ?? timestamp,
+  );
 }
 
 /**
@@ -123,7 +91,10 @@ export function buildMetadataModel(
   customNames?: Record<string, string>,
 ): MetadataBannerModel {
   const metadata = capture.metadata;
-  const captureDate = formatCaptureTimestamp(metadata.timestamp14);
+  const captureDate = formatCaptureTimestamp(
+    metadata.capturedAt ?? null,
+    metadata.timestamp14 ?? null,
+  );
 
   const physical = (metadata.channels || []).filter((c) => !c.derived);
   const physicalChannelCount = physical.length;
@@ -238,7 +209,10 @@ export function buildMetadataModel(
     samplesPerChannelText,
     uniformSamplesCount,
     derivedChannels: derivedList,
-    timebaseRaw: metadata.timebaseRaw || "",
+    timebaseRaw:
+      metadata.timebaseRaw ||
+      metadata.scopeHints?.timebaseRaw ||
+      "Not recorded",
     triggerReferenceValue: "0 s",
     triggerReferenceLabel: "0 s",
     triggerReferenceTooltip:

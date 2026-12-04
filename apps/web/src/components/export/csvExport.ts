@@ -139,8 +139,8 @@ export function buildCsvHeaderLines(
   const lines: string[] = [
     "# FVF Viewer CSV export",
     `# file: ${fileName ?? "(memory)"}`,
-    `# captured: ${formatCaptureTimestamp(metadata.timestamp14) || "(unknown)"}`,
-    `# timebase: ${metadata.timebaseRaw}`,
+    `# captured: ${formatCaptureTimestamp(metadata.capturedAt ?? null, metadata.timestamp14 ?? null) || "(unknown)"}`,
+    `# timebase: ${metadata.timebaseRaw ?? metadata.scopeHints?.timebaseRaw ?? ""}`,
     `# samples: ${capture.timestamps.length}`,
     `# channels: ${columns
       .map((entry) => entry.header)
@@ -204,10 +204,10 @@ export function buildCompositeCsvHeaderLines(
     "# FVF Viewer CSV export (composite time-aligned)",
     `# file: ${primaryFileName ?? "(memory)"}`,
     `# reference_file: ${referenceFileName ?? "(memory)"}`,
-    `# captured: ${formatCaptureTimestamp(primaryCapture.metadata.timestamp14) || "(unknown)"}`,
-    `# reference_captured: ${formatCaptureTimestamp(referenceCapture.metadata.timestamp14) || "(unknown)"}`,
-    `# timebase: ${primaryCapture.metadata.timebaseRaw}`,
-    `# reference_timebase: ${referenceCapture.metadata.timebaseRaw}`,
+    `# captured: ${formatCaptureTimestamp(primaryCapture.metadata.capturedAt ?? null, primaryCapture.metadata.timestamp14 ?? null) || "(unknown)"}`,
+    `# reference_captured: ${formatCaptureTimestamp(referenceCapture.metadata.capturedAt ?? null, referenceCapture.metadata.timestamp14 ?? null) || "(unknown)"}`,
+    `# timebase: ${primaryCapture.metadata.timebaseRaw ?? primaryCapture.metadata.scopeHints?.timebaseRaw ?? ""}`,
+    `# reference_timebase: ${referenceCapture.metadata.timebaseRaw ?? referenceCapture.metadata.scopeHints?.timebaseRaw ?? ""}`,
     `# trigger_alignment_dt_s: ${dtSeconds}`,
     `# time_slip_samples: ${timeSlipSamples}`,
     `# sample_rate_ratio: ${ratio}`,

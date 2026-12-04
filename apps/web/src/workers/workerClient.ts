@@ -5,18 +5,29 @@
  */
 
 import {
+  ENCODE_ERROR,
+  ENCODE_OSWF,
+  ENCODE_SUCCESS,
+  PARSE_ERROR,
   PARSE_FVF,
   PARSE_SUCCESS,
+  RESAMPLE_ERROR,
   RESAMPLE_SUCCESS,
   RESAMPLE_TO_GRID,
 } from "./protocol";
 import type {
+  EncodeOswfRequest,
   ParseFvfRequest,
-  ResampleResponse,
   ResampleToGridRequest,
   WorkerResponse,
 } from "./protocol";
-import type { ParsedCapture, StoreErrorCode } from "../types/capture";
+import type { EncodeOswfOptions } from "../oswf/encode";
+import type {
+  CaptureUserEdits,
+  ParsedCapture,
+  StoreErrorCode,
+  TimestampArray,
+} from "../types/capture";
 
 /** Typed parse failure raised into main-thread callers. */
 export class ParseWorkerError extends Error {
@@ -38,12 +49,14 @@ export function createParseWorker(): Worker {
   });
 }
 
+type PendingValue = ParsedCapture | Float32Array | ArrayBuffer;
+
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<
   number,
   {
-    resolve: (value: ParsedCapture | Float32Array) => void;
+    resolve: (value: PendingValue) => void;
     reject: (error: unknown) => void;
   }
 >();
@@ -70,46 +83,26 @@ function ensureWorker(): Worker {
       if (!message) {
         return;
       }
-      if (message.type === PARSE_SUCCESS || message.type === "PARSE_ERROR") {
-        const entry = pending.get(message.id);
-        if (!entry) {
-          return;
-        }
-        pending.delete(message.id);
-        if (message.type === PARSE_SUCCESS) {
-          entry.resolve(message.capture);
-        } else {
-          entry.reject(
-            new ParseWorkerError(
-              message.code,
-              message.message,
-              message.details,
-            ),
-          );
-        }
+      const entry = pending.get(message.id);
+      if (!entry) {
         return;
       }
-      const resample = message as ResampleResponse;
-      if (
-        resample.type === RESAMPLE_SUCCESS ||
-        resample.type === "RESAMPLE_ERROR"
+      pending.delete(message.id);
+
+      if (message.type === PARSE_SUCCESS) {
+        entry.resolve(message.capture);
+      } else if (message.type === RESAMPLE_SUCCESS) {
+        entry.resolve(message.values);
+      } else if (message.type === ENCODE_SUCCESS) {
+        entry.resolve(message.buffer);
+      } else if (
+        message.type === PARSE_ERROR ||
+        message.type === RESAMPLE_ERROR ||
+        message.type === ENCODE_ERROR
       ) {
-        const entry = pending.get(resample.id);
-        if (!entry) {
-          return;
-        }
-        pending.delete(resample.id);
-        if (resample.type === RESAMPLE_SUCCESS) {
-          entry.resolve(resample.values);
-        } else {
-          entry.reject(
-            new ParseWorkerError(
-              resample.code,
-              resample.message,
-              resample.details,
-            ),
-          );
-        }
+        entry.reject(
+          new ParseWorkerError(message.code, message.message, message.details),
+        );
       }
     },
   );
@@ -146,7 +139,7 @@ export function parseCaptureBuffer(
   nextId += 1;
   return new Promise((resolve, reject) => {
     pending.set(id, {
-      resolve: resolve as (value: ParsedCapture | Float32Array) => void,
+      resolve: resolve as (value: PendingValue) => void,
       reject,
     });
     target.postMessage(
@@ -158,15 +151,12 @@ export function parseCaptureBuffer(
 
 /**
  * Issue #96: resamples one reference lane onto the primary capture's
- * time grid inside the worker's Wasm engine. The input arrays are
- * structured-cloned (small) or transferred when the caller passes a
- * transfer list; the returned lane is a standalone Float32Array
- * index-aligned with `grid`.
+ * time grid inside the worker's Wasm engine (or Float64 fallback).
  */
 export function resampleToGrid(
-  timestamps: Float32Array,
+  timestamps: TimestampArray,
   values: Float32Array,
-  grid: Float32Array,
+  grid: TimestampArray,
   transfer: Transferable[] = [],
 ): Promise<Float32Array> {
   const target = ensureWorker();
@@ -174,7 +164,7 @@ export function resampleToGrid(
   nextId += 1;
   return new Promise((resolve, reject) => {
     pending.set(id, {
-      resolve: resolve as (value: ParsedCapture | Float32Array) => void,
+      resolve: resolve as (value: PendingValue) => void,
       reject,
     });
     target.postMessage(
@@ -186,6 +176,41 @@ export function resampleToGrid(
         grid,
       } satisfies ResampleToGridRequest,
       transfer,
+    );
+  });
+}
+
+/**
+ * Issue #378: encodes the active normalized capture and reversible `userEdits`
+ * into an `.oswf` ZIP32 `ArrayBuffer` off the main thread.
+ *
+ * IMPORTANT: Never pass live `capture` buffers in the outbound `postMessage`
+ * transfer list — uPlot holds direct references to `capture.timestamps` and
+ * `channel.data`, so transferring them would detach live canvas data!
+ * Only the freshly produced `.oswf` archive is transferred worker -> main.
+ */
+export function encodeCaptureToOswf(
+  capture: ParsedCapture,
+  userEdits?: CaptureUserEdits,
+  options?: EncodeOswfOptions,
+): Promise<ArrayBuffer> {
+  const target = ensureWorker();
+  const id = nextId;
+  nextId += 1;
+  return new Promise((resolve, reject) => {
+    pending.set(id, {
+      resolve: resolve as (value: PendingValue) => void,
+      reject,
+    });
+    target.postMessage(
+      {
+        type: ENCODE_OSWF,
+        id,
+        capture,
+        userEdits,
+        options,
+      } satisfies EncodeOswfRequest,
+      [],
     );
   });
 }

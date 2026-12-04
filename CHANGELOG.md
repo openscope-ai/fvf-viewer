@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _This changelog records the public release history; releases appear here as they are published. Public history begins with 0.8.1._
 
+## [0.15.0] - 2026-12-04
+
+[v0.14.3...v0.15.0](https://github.com/openscope-ai/fvf-viewer/compare/v0.14.3...v0.15.0)
+
+### Added
+
+- Introduced a vendor-neutral normalized capture model and the open **`.oswf` (Open-Scope Waveform Format) v1** ZIP32 interchange format (`spec/oswf-v1.md`) with 100% client-side Web Worker encoding/decoding, signature-based `.fvf`/`.oswf` ingestion for both primary and comparison captures, and strict untrusted-archive validation ([#378](https://github.com/openscope-ai/fvf-viewer/issues/378)).
+- Added a split-action **`Save .oswf ▾`** header control and options popover saving unmodified base-SI Physical Values, Overload Sample polarity (`high`/`low`), Derived Channels, provenance, and reversible custom channel names & `Invert ±` edits cleanly without baking display scaling ([#378](https://github.com/openscope-ai/fvf-viewer/issues/378)).
+
+### Fixed
+
+- Fixed intermittent GitHub CI browser-test failures caused by uPlot mounting an unused default `<table class="u-legend">` without `legend: { show: false }`, added inline layout sizing parity on `Oscilloscope` containers for standalone mounts, stabilized React `act()` timing, export polling, viewport cleanup, and ground-marker offset assertions in browser tests, and fixed `vitest.config.ts` `server.fs` nesting so linked worktree browser tests run reliably ([#379](https://github.com/openscope-ai/fvf-viewer/issues/379)).
+
 ## [0.14.3] - 2026-11-24
 
 [v0.14.2...v0.14.3](https://github.com/openscope-ai/fvf-viewer/compare/v0.14.2...v0.14.3)

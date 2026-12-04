@@ -681,6 +681,7 @@ export async function composePrintSnapshot(
     selectedScaleKey,
     drawGroundFlagsInHook: true,
     drawT2InHook: true,
+    legend: { show: false },
     cursor: { show: false },
   });
 
@@ -719,6 +720,7 @@ export async function composePrintSnapshot(
               ch.channel.rawCounts,
               physical?.windowMin,
               physical?.windowMax,
+              ch.channel.overloadFlags,
             );
           }
           return (

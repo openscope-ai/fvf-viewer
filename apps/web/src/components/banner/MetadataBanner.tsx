@@ -33,6 +33,7 @@ import {
   GithubCircleIcon,
 } from "../branding/brandAssets";
 import { BrandLockup } from "../branding/BrandLockup";
+import SaveOswfButton from "../export/SaveOswfButton";
 
 export interface MetadataBannerProps {
   capture: ParsedCapture;
@@ -120,6 +121,7 @@ export default function MetadataBanner({
               + Compare
             </button>
           ) : null}
+          <SaveOswfButton />
         </div>
 
         <a

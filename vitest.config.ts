@@ -19,6 +19,7 @@ const serverFs = {
 };
 
 export default defineConfig({
+  server: serverFs,
   resolve: {
     dedupe: ["react", "react-dom"],
   },
@@ -41,7 +42,7 @@ export default defineConfig({
     },
     projects: [
       {
-        ...serverFs,
+        server: serverFs,
         test: {
           name: "node",
           environment: "node",
@@ -61,7 +62,7 @@ export default defineConfig({
         },
       },
       {
-        ...serverFs,
+        server: serverFs,
         publicDir: webPublicDir,
         test: {
           name: "browser",

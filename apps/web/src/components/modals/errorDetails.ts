@@ -16,6 +16,10 @@ export const ERROR_TITLES: Record<StoreErrorCode, string> = {
   opaque_header: "Unrecognized Header Structure",
   corrupt_sector_table: "Corrupt Sector Table",
   invalid_time_axis: "Invalid Stored Time Axis",
+  oswf_invalid_archive: "Invalid .oswf Archive",
+  oswf_security_violation: "Unsafe .oswf Archive Rejected",
+  oswf_invalid_manifest: "Invalid .oswf Manifest",
+  oswf_unsupported_version: "Unsupported .oswf Version",
   worker_error: "Parse Worker Error",
 };
 

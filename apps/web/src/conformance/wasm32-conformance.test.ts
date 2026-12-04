@@ -84,7 +84,7 @@ function expectF32(actual: number, want: number, what: string): void {
   ).toBeTruthy();
 }
 
-const at = (series: Float32Array, index: number): number =>
+const at = (series: Float32Array | Float64Array, index: number): number =>
   series[index] ?? Number.NaN;
 
 describe("wasm32 conformance suite (committed synthetic corpus)", () => {

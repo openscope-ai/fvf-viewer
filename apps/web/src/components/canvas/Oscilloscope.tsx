@@ -205,6 +205,7 @@ export default function Oscilloscope({
       style={{
         position: "relative",
         width: "100%",
+        height: "100%",
         flex: 1,
         minHeight: 0,
         display: "flex",
@@ -219,6 +220,9 @@ export default function Oscilloscope({
         aria-label={`Oscilloscope waveform canvas. ${NAVIGATION_HELP_SUMMARY}`}
         title={NAVIGATION_HELP_SUMMARY}
         style={{
+          width: "100%",
+          flex: 1,
+          overflow: "hidden",
           backgroundColor: resolveThemePalette(theme).background,
         }}
       />

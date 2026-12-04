@@ -6,8 +6,8 @@
  */
 
 import type { ParseResult } from "@fvf/fvf-wasm";
+import { normalizeFvfParseResult } from "../capture/fvfNormalizer";
 import type {
-  CaptureMetadata,
   ChannelInfo,
   DerivedChannelView,
   DescriptorFlavor,
@@ -151,40 +151,52 @@ export function assembleCapture(
   );
 
   const firstPhysical = channelInfo.find((channel) => !channel.derived);
-  const metadata: CaptureMetadata = {
-    version: result.version,
-    flavor: result.flavor as DescriptorFlavor,
-    timebaseRaw: result.timebase_raw,
-    secondsPerDiv: result.seconds_per_div,
-    timestamp14: result.timestamp14,
-    samples: firstPhysical?.samples ?? 0,
-    deltaT: firstPhysical?.deltaT ?? 0,
-    channels: channelInfo,
-  };
-
   const timestamps = physicalCopies[0]?.timestamps ?? new Float32Array(0);
-  const capture: ParsedCapture = {
+  const capture = normalizeFvfParseResult({
     timestamps,
     channels: physical,
     derivedChannels,
     warnings,
-    metadata,
+    metadata: {
+      version: result.version,
+      flavor: result.flavor as DescriptorFlavor,
+      timebaseRaw: result.timebase_raw,
+      secondsPerDiv: result.seconds_per_div,
+      timestamp14: result.timestamp14,
+      samples: firstPhysical?.samples ?? 0,
+      deltaT: firstPhysical?.deltaT ?? 0,
+      channels: channelInfo,
+    },
+  });
+
+  return {
+    capture,
+    transfer: collectCaptureTransferBuffers(capture),
   };
+}
 
-  // `rawCounts` is optional on the shared channel types (hand-built
-  // test fixtures omit it) but always present on worker payloads.
-  const rawBuffers = [
-    ...physical.map((channel) => channel.rawCounts),
-    ...derivedChannels.map((channel) => channel.rawCounts),
-  ].filter((counts): counts is Int32Array => counts !== undefined);
-  const transfer = [
-    timestamps,
-    ...physical.map((channel) => channel.data),
-    ...derivedChannels.map((channel) => channel.data),
-    ...rawBuffers,
-  ]
-    .map((series) => series.buffer as ArrayBuffer)
-    .filter((buffer, index, all) => all.indexOf(buffer) === index);
-
-  return { capture, transfer };
+/**
+ * Collects every standalone `ArrayBuffer` owned by a `ParsedCapture`
+ * exactly once for Worker `postMessage(..., transfer)`.
+ */
+export function collectCaptureTransferBuffers(
+  capture: ParsedCapture,
+): ArrayBuffer[] {
+  const seen = new Set<ArrayBuffer>();
+  const add = (view: ArrayBufferView | undefined): void => {
+    if (view && view.buffer instanceof ArrayBuffer) {
+      seen.add(view.buffer);
+    }
+  };
+  add(capture.timestamps);
+  for (const ch of capture.channels) {
+    add(ch.data);
+    add(ch.overloadFlags);
+    add(ch.rawCounts);
+  }
+  for (const ch of capture.derivedChannels) {
+    add(ch.data);
+    add(ch.rawCounts);
+  }
+  return Array.from(seen);
 }

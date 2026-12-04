@@ -1,7 +1,7 @@
 /**
  * File ingestion container (issue #11): provides the empty-state hero drop zone,
  * the drop-anywhere capture replacement overlay for loaded captures, and the
- * hidden native file picker (<input accept=".fvf">).
+ * hidden native file picker (<input accept=".fvf,.oswf">).
  *
  * Issue #142: the empty state carries the fvf • viewer brand header (logo,
  * Geist SemiBold wordmark, icon-only GitHub repository link) and the animated
@@ -107,7 +107,7 @@ export function HeroDropZone({
             aria-hidden="true"
             data-testid="hero-logo"
           />
-          <h2 className="hero-title">Drop .fvf capture here</h2>
+          <h2 className="hero-title">Drop .fvf or .oswf capture here</h2>
           <p className="hero-subtitle">or click / press Enter to choose file</p>
           <p className="hero-privacy" data-testid="hero-privacy">
             Captures are processed locally in your browser — nothing is uploaded
@@ -238,7 +238,7 @@ export default function FileIngestion({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".fvf"
+        accept=".fvf,.oswf"
         hidden
         aria-hidden="true"
         tabIndex={-1}
@@ -251,7 +251,7 @@ export default function FileIngestion({
       <input
         ref={compareInputRef}
         type="file"
-        accept=".fvf"
+        accept=".fvf,.oswf"
         hidden
         aria-hidden="true"
         tabIndex={-1}

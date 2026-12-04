@@ -15,7 +15,11 @@ import { parseCaptureBuffer, resampleToGrid } from "../workers/workerClient";
 import { buildDisplayData } from "../capture/channelUnits";
 import { makeChannelId } from "../capture/channelCatalog";
 import { useCaptureStore, type CaptureError } from "./captureStore";
-import type { ParseState, ParsedCapture } from "../types/capture";
+import {
+  isKnownErrorCode,
+  type ParseState,
+  type ParsedCapture,
+} from "../types/capture";
 
 export interface ReferenceStoreState {
   /** Raw parsed File 2 capture (physical buffers, own time axis). */
@@ -143,6 +147,7 @@ export function createReferenceStore() {
               channel.rawCounts,
               physical?.windowMin,
               physical?.windowMax,
+              channel.overloadFlags,
             );
             return resampleToGrid(
               reference.timestamps,
@@ -151,7 +156,7 @@ export function createReferenceStore() {
             );
           }),
         );
-        if (ticket !== referenceSequence) return; // superseded load
+        if (ticket !== referenceSequence) return; // superseded while resampling
         set({
           capture: reference,
           fileName,
@@ -165,13 +170,32 @@ export function createReferenceStore() {
         });
       } catch (error) {
         if (ticket !== referenceSequence) return;
+        const raw =
+          typeof error === "object" && error !== null
+            ? (error as {
+                code?: unknown;
+                message?: unknown;
+                details?: unknown;
+              })
+            : null;
+        const parsedError: CaptureError =
+          raw && isKnownErrorCode(raw.code)
+            ? {
+                code: raw.code,
+                message:
+                  typeof raw.message === "string"
+                    ? raw.message
+                    : String(raw.message ?? ""),
+                details: typeof raw.details === "string" ? raw.details : "",
+              }
+            : {
+                code: "worker_error",
+                message: error instanceof Error ? error.message : String(error),
+                details: "",
+              };
         set({
           parseState: "error",
-          error: {
-            code: "worker_error",
-            message: error instanceof Error ? error.message : String(error),
-            details: "",
-          },
+          error: parsedError,
         });
       }
     },

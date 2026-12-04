@@ -836,7 +836,9 @@ describe("PNG snapshot export (browser, issue #18)", () => {
       // Clicking Export PNG again now exports real snapshot
       await act(async () => {
         button.click();
-        await new Promise((resolve) => setTimeout(resolve, 60));
+        for (let i = 0; i < 40 && anchorClick.mock.calls.length < 1; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
       });
 
       expect(anchorClick).toHaveBeenCalledTimes(1);

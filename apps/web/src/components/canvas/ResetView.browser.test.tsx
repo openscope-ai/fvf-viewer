@@ -172,11 +172,13 @@ describe("Reset View (issue #248)", () => {
 
     // Dirty transforms: visible A (scale), hidden B (offset), visible C
     // (invert), and a reference channel (scale).
-    useViewportStore.getState().setActiveChannels(["A", "C", "D"]);
-    useChannelDisplayStore.getState().setYScale("A", 200);
-    useChannelDisplayStore.getState().setOffset("B", 3);
-    useChannelDisplayStore.getState().setInverted("C", true);
-    useChannelDisplayStore.getState().setYScale("Ref-A", 150);
+    act(() => {
+      useViewportStore.getState().setActiveChannels(["A", "C", "D"]);
+      useChannelDisplayStore.getState().setYScale("A", 200);
+      useChannelDisplayStore.getState().setOffset("B", 3);
+      useChannelDisplayStore.getState().setInverted("C", true);
+      useChannelDisplayStore.getState().setYScale("Ref-A", 150);
+    });
     await settle();
 
     const popover = await openPopover("channel-gear-A");
@@ -488,6 +490,34 @@ describe("Reset View (issue #248)", () => {
       "Ref-A",
       "Ref-B",
     ]);
+  });
+
+  it("regression (issue #379): disables uPlot legend DOM and prevents ResizeObserver vertical growth across frames", async () => {
+    const uplot = await mountFullUi();
+    expect(document.querySelector(".u-legend")).toBeNull();
+
+    const canvasHeightInitial = uplot.ctx.canvas.getBoundingClientRect().height;
+    const rootHeightInitial = uplot.root.getBoundingClientRect().height;
+    const uplotHeightInitial = uplot.height;
+
+    await act(async () => {
+      for (let frame = 0; frame < 6; frame += 1) {
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve()),
+        );
+      }
+    });
+
+    expect(document.querySelector(".u-legend")).toBeNull();
+    expect(uplot.height).toBe(uplotHeightInitial);
+    expect(uplot.root.getBoundingClientRect().height).toBeCloseTo(
+      rootHeightInitial,
+      1,
+    );
+    expect(uplot.ctx.canvas.getBoundingClientRect().height).toBeCloseTo(
+      canvasHeightInitial,
+      1,
+    );
   });
 
   it("Issue #263 AC7+AC8+AC9: display transforms reset, viewport horizontal zoom resets to full extent, and cursors remain untouched", async () => {

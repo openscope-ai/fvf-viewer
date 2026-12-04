@@ -601,114 +601,124 @@ describe("WaveformToolbar (browser)", () => {
       useChannelNamesStore.getState().setName("D", "NeutralReturnCurrentSense");
     });
 
-    for (const width of [1920, 1600, 1440, 1280, 1100, 960, 820]) {
-      await page.viewport(width, 900);
-      hostElement.style.width = `${width}px`;
-      const toolbarRect = toolbar.getBoundingClientRect();
-      const channelsRect = channelsGroup.getBoundingClientRect();
-      const actionsRect = actionsGroup.getBoundingClientRect();
+    try {
+      for (const width of [1920, 1600, 1440, 1280, 1100, 960, 820]) {
+        await page.viewport(width, 900);
+        hostElement.style.width = `${width}px`;
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const channelsRect = channelsGroup.getBoundingClientRect();
+        const actionsRect = actionsGroup.getBoundingClientRect();
 
-      // At these widths with 4 x 24-char custom channel names, the action buttons group wraps below channels
-      expect(
-        actionsRect.top,
-        `expected action buttons to wrap below channels at width ${width}px`,
-      ).toBeGreaterThanOrEqual(channelsRect.bottom);
+        // At these widths with 4 x 24-char custom channel names, the action buttons group wraps below channels
+        expect(
+          actionsRect.top,
+          `expected action buttons to wrap below channels at width ${width}px`,
+        ).toBeGreaterThanOrEqual(channelsRect.bottom);
 
-      const itemRects = actionItems.map((el) => el.getBoundingClientRect());
+        const itemRects = actionItems.map((el) => el.getBoundingClientRect());
 
-      // Group action buttons into wrapped lines by vertical center proximity
-      const lines: DOMRect[][] = [];
-      for (const rect of itemRects) {
-        const cy = (rect.top + rect.bottom) / 2;
-        const existingLine = lines.find((line) => {
-          const lineCy = (line[0]!.top + line[0]!.bottom) / 2;
-          return Math.abs(cy - lineCy) <= 10;
-        });
-        if (existingLine) {
-          existingLine.push(rect);
-        } else {
-          lines.push([rect]);
+        // Group action buttons into wrapped lines by vertical center proximity
+        const lines: DOMRect[][] = [];
+        for (const rect of itemRects) {
+          const cy = (rect.top + rect.bottom) / 2;
+          const existingLine = lines.find((line) => {
+            const lineCy = (line[0]!.top + line[0]!.bottom) / 2;
+            return Math.abs(cy - lineCy) <= 10;
+          });
+          if (existingLine) {
+            existingLine.push(rect);
+          } else {
+            lines.push([rect]);
+          }
+        }
+
+        for (const line of lines) {
+          // AC1: Adjacent action buttons on the same wrapped line have consistent 12px gap (never space-between stretched)
+          for (let i = 1; i < line.length; i += 1) {
+            const gap = line[i]!.left - line[i - 1]!.right;
+            expect(
+              gap,
+              `gap between action buttons on wrapped line at width ${width}px`,
+            ).toBeGreaterThanOrEqual(10);
+            expect(
+              gap,
+              `gap between action buttons on wrapped line at width ${width}px`,
+            ).toBeLessThanOrEqual(14);
+          }
+
+          // AC2: When the action buttons group occupies its wrapped line, each line of action buttons is centered on its line
+          const cursorsRect = cursorsGroup.getBoundingClientRect();
+          const sharesLineWithCursors =
+            Math.abs(
+              (cursorsRect.top + cursorsRect.bottom) / 2 -
+                (line[0]!.top + line[0]!.bottom) / 2,
+            ) <= 10;
+          if (!sharesLineWithCursors) {
+            const lineLeft = line[0]!.left - toolbarRect.left;
+            const lineRight = toolbarRect.right - line[line.length - 1]!.right;
+            expect(
+              Math.abs(lineLeft - lineRight),
+              `centering of wrapped action button line at width ${width}px (left=${lineLeft}, right=${lineRight})`,
+            ).toBeLessThanOrEqual(2);
+          }
         }
       }
 
-      for (const line of lines) {
-        // AC1: Adjacent action buttons on the same wrapped line have consistent 12px gap (never space-between stretched)
-        for (let i = 1; i < line.length; i += 1) {
-          const gap = line[i]!.left - line[i - 1]!.right;
-          expect(
-            gap,
-            `gap between action buttons on wrapped line at width ${width}px`,
-          ).toBeGreaterThanOrEqual(10);
-          expect(
-            gap,
-            `gap between action buttons on wrapped line at width ${width}px`,
-          ).toBeLessThanOrEqual(14);
-        }
+      // 3. AC5: All action buttons remain fully visible and clickable in the wrapped state
+      const stackBtn = hostElement.querySelector(
+        "[data-testid='stack-mode-stack']",
+      ) as HTMLButtonElement;
+      const resetBtn = hostElement.querySelector(
+        "[data-testid='reset-view-button']",
+      ) as HTMLButtonElement;
+      const themeBtn = hostElement.querySelector(
+        "[data-testid='theme-toggle-button']",
+      ) as HTMLButtonElement;
+      const measBtn = hostElement.querySelector(
+        "[data-testid='measurements-toggle-button']",
+      ) as HTMLButtonElement;
+      const csvBtn = hostElement.querySelector(
+        "[data-testid='csv-export-button']",
+      ) as HTMLButtonElement;
+      const pngBtn = hostElement.querySelector(
+        "[data-testid='png-export-button']",
+      ) as HTMLButtonElement;
 
-        // AC2: When the action buttons group occupies its wrapped line, each line of action buttons is centered on its line
-        const cursorsRect = cursorsGroup.getBoundingClientRect();
-        const sharesLineWithCursors =
-          Math.abs(
-            (cursorsRect.top + cursorsRect.bottom) / 2 -
-              (line[0]!.top + line[0]!.bottom) / 2,
-          ) <= 10;
-        if (!sharesLineWithCursors) {
-          const lineLeft = line[0]!.left - toolbarRect.left;
-          const lineRight = toolbarRect.right - line[line.length - 1]!.right;
-          expect(
-            Math.abs(lineLeft - lineRight),
-            `centering of wrapped action button line at width ${width}px (left=${lineLeft}, right=${lineRight})`,
-          ).toBeLessThanOrEqual(2);
-        }
+      for (const btn of [
+        stackBtn,
+        resetBtn,
+        themeBtn,
+        measBtn,
+        csvBtn,
+        pngBtn,
+      ]) {
+        expect(btn).not.toBeNull();
+        const rect = btn.getBoundingClientRect();
+        expect(rect.width).toBeGreaterThan(0);
+        expect(rect.height).toBeGreaterThan(0);
       }
+
+      act(() => {
+        stackBtn.click();
+      });
+      expect(useChannelDisplayStore.getState().stackMode).toBe(true);
+
+      act(() => {
+        themeBtn.click();
+      });
+      expect(useThemeStore.getState().theme).toBe("light");
+
+      act(() => {
+        measBtn.click();
+      });
+      expect(useMeasurementsStore.getState().isOpen).toBe(true);
+      act(() => {
+        measBtn.click();
+      });
+      expect(useMeasurementsStore.getState().isOpen).toBe(false);
+    } finally {
+      useChannelNamesStore.getState().setFileKey(null);
+      await page.viewport(414, 896);
     }
-
-    // 3. AC5: All action buttons remain fully visible and clickable in the wrapped state
-    const stackBtn = hostElement.querySelector(
-      "[data-testid='stack-mode-stack']",
-    ) as HTMLButtonElement;
-    const resetBtn = hostElement.querySelector(
-      "[data-testid='reset-view-button']",
-    ) as HTMLButtonElement;
-    const themeBtn = hostElement.querySelector(
-      "[data-testid='theme-toggle-button']",
-    ) as HTMLButtonElement;
-    const measBtn = hostElement.querySelector(
-      "[data-testid='measurements-toggle-button']",
-    ) as HTMLButtonElement;
-    const csvBtn = hostElement.querySelector(
-      "[data-testid='csv-export-button']",
-    ) as HTMLButtonElement;
-    const pngBtn = hostElement.querySelector(
-      "[data-testid='png-export-button']",
-    ) as HTMLButtonElement;
-
-    for (const btn of [stackBtn, resetBtn, themeBtn, measBtn, csvBtn, pngBtn]) {
-      expect(btn).not.toBeNull();
-      const rect = btn.getBoundingClientRect();
-      expect(rect.width).toBeGreaterThan(0);
-      expect(rect.height).toBeGreaterThan(0);
-    }
-
-    act(() => {
-      stackBtn.click();
-    });
-    expect(useChannelDisplayStore.getState().stackMode).toBe(true);
-
-    act(() => {
-      themeBtn.click();
-    });
-    expect(useThemeStore.getState().theme).toBe("light");
-
-    act(() => {
-      measBtn.click();
-    });
-    expect(useMeasurementsStore.getState().isOpen).toBe(true);
-    act(() => {
-      measBtn.click();
-    });
-    expect(useMeasurementsStore.getState().isOpen).toBe(false);
-
-    useChannelNamesStore.getState().setFileKey(null);
   });
 });

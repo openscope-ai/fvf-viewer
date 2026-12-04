@@ -281,19 +281,27 @@ export default function WaveformToolbar({
             );
           }
 
-          // Non-palette channels (e.g. derived labels) keep a plain
-          // toggle capsule: there is no per-key config to gear into.
-          if (!isRef && !paletteKey) {
+          // Non-palette channels (e.g. arbitrary external IDs like CH1 / Ref-CH1
+          // or derived labels) render a plain toggle capsule without a config gear.
+          if (!paletteKey) {
             return (
               <button
                 key={name}
                 type="button"
-                className="waveform-channel-badge waveform-channel-badge--plain"
+                className={`waveform-channel-badge waveform-channel-badge--plain${
+                  active ? " waveform-channel-badge--active" : ""
+                }`}
                 aria-pressed={active}
                 aria-label={toggleAriaLabel}
                 title={toggleAriaLabel}
                 data-testid={`channel-badge-${name}`}
-                onClick={() => cycleChannelBadge(name)}
+                onClick={() => {
+                  if (isRef) {
+                    toggleRefChannel(name);
+                  } else {
+                    cycleChannelBadge(name);
+                  }
+                }}
               >
                 {displayLabel}
               </button>

@@ -171,7 +171,7 @@ describe("FileIngestion browser integration (production ingestion path)", () => 
     expect(useCaptureStore.getState().parseState).toBe("idle");
   });
 
-  it("native file picker: asserts accept='.fvf', hero activation, and banner 'Open file…' button", async () => {
+  it("native file picker: asserts accept='.fvf,.oswf', hero activation, and banner 'Open file…' button", async () => {
     await act(async () => {
       root.render(<App />);
     });
@@ -180,7 +180,7 @@ describe("FileIngestion browser integration (production ingestion path)", () => 
       "[data-testid='file-picker-input']",
     ) as HTMLInputElement;
     expect(input).not.toBeNull();
-    expect(input.getAttribute("accept")).toBe(".fvf");
+    expect(input.getAttribute("accept")).toBe(".fvf,.oswf");
 
     // Hero activation via click triggers file input
     const inputClickSpy = vi.spyOn(input, "click");

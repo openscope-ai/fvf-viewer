@@ -134,6 +134,7 @@ export function physicalDisplayLane(
       channel.rawCounts,
       physical?.windowMin,
       physical?.windowMax,
+      channel.overloadFlags,
     );
     lanes[index] = lane;
   }
@@ -367,10 +368,13 @@ export function applyFitBounds(
     );
   });
 
+  const laneChannels = stackMode ? catalog.visibleLanes() : [];
+  const useStackLanes = stackMode && laneChannels.length > 0;
+
   instance.batch(() => {
     instance.setScale("x", { min: fit.xMin, max: fit.xMax });
 
-    if (!stackMode) {
+    if (!useStackLanes) {
       preStackMap?.clear();
       invalidateYAxisLayout(instance, true);
       clearYAxisSizeCache(instance);
@@ -388,7 +392,6 @@ export function applyFitBounds(
         }
       }
 
-      const laneChannels = catalog.visibleLanes();
       const laneCount = laneChannels.length;
       const laneWeights = useLaneLayoutStore.getState().weights;
       const fractions = laneFractions(
@@ -769,6 +772,7 @@ export class ViewportController {
         }),
       initAllAxesShown: true,
       selectedScaleKey: mountSelectedScaleKey,
+      legend: { show: false },
       cursor: {
         drag: { setScale: false, x: false, y: false },
         sync: { key: "scope" },

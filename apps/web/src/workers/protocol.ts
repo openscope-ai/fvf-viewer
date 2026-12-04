@@ -7,11 +7,14 @@
  */
 
 import type {
+  CaptureUserEdits,
   ParseErrorPayload,
   ParsedCapture,
   StoreErrorCode,
+  TimestampArray,
 } from "../types/capture";
-import { isParseErrorCode } from "../types/capture";
+import { isKnownErrorCode } from "../types/capture";
+import type { EncodeOswfOptions } from "../oswf/encode";
 
 export const PARSE_FVF = "PARSE_FVF";
 export const PARSE_SUCCESS = "PARSE_SUCCESS";
@@ -62,11 +65,11 @@ export interface ResampleToGridRequest {
   /** Correlation id owned by the main-thread client. */
   id: number;
   /** Reference record's monotonic timestamps (trigger-relative seconds). */
-  timestamps: Float32Array;
+  timestamps: TimestampArray;
   /** Reference record's sample values, index-aligned with `timestamps`. */
   values: Float32Array;
   /** Primary capture's monotonic time grid to interpolate onto. */
-  grid: Float32Array;
+  grid: TimestampArray;
 }
 
 export interface ResampleSuccessResponse {
@@ -84,8 +87,41 @@ export type ResampleErrorResponse = {
 
 export type ResampleResponse = ResampleSuccessResponse | ResampleErrorResponse;
 
-export type WorkerRequest = ParseFvfRequest | ResampleToGridRequest;
-export type WorkerResponse = ParseFvfResponse | ResampleResponse;
+// ---------------------------------------------------------------------------
+// Non-destructive client-side `.oswf` encoding (issue #378).
+// ---------------------------------------------------------------------------
+
+export const ENCODE_OSWF = "ENCODE_OSWF";
+export const ENCODE_SUCCESS = "ENCODE_SUCCESS";
+export const ENCODE_ERROR = "ENCODE_ERROR";
+
+export interface EncodeOswfRequest {
+  type: typeof ENCODE_OSWF;
+  id: number;
+  capture: ParsedCapture;
+  userEdits?: CaptureUserEdits;
+  options?: EncodeOswfOptions;
+}
+
+export interface EncodeOswfSuccessResponse {
+  type: typeof ENCODE_SUCCESS;
+  id: number;
+  buffer: ArrayBuffer;
+  transferCount: number;
+}
+
+export type EncodeOswfErrorResponse = {
+  type: typeof ENCODE_ERROR;
+  id: number;
+} & WorkerErrorResponsePayload;
+
+export type EncodeOswfResponse =
+  EncodeOswfSuccessResponse | EncodeOswfErrorResponse;
+
+export type WorkerRequest =
+  ParseFvfRequest | ResampleToGridRequest | EncodeOswfRequest;
+export type WorkerResponse =
+  ParseFvfResponse | ResampleResponse | EncodeOswfResponse;
 
 export function isParseErrorPayload(
   value: unknown,
@@ -96,7 +132,7 @@ export function isParseErrorPayload(
     "code" in value &&
     "message" in value &&
     "details" in value &&
-    isParseErrorCode((value as { code: unknown }).code) &&
+    isKnownErrorCode((value as { code: unknown }).code) &&
     typeof (value as { message: unknown }).message === "string" &&
     typeof (value as { details: unknown }).details === "string"
   );

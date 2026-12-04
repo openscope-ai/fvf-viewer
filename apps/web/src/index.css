@@ -445,6 +445,7 @@ body,
 .banner-primary-group {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 14px;
 }
 
@@ -461,6 +462,7 @@ body,
   font-family: monospace;
   font-size: 0.86rem;
   max-width: 280px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -475,12 +477,85 @@ body,
   font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
 .banner-open-btn:hover {
   background: #222222;
   border-color: #00bfff;
+}
+
+.oswf-save-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  background: #181818;
+  color: #00bfff;
+  border: 1px solid #2e2e2e;
+  border-radius: 4px;
+  overflow: hidden;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.oswf-save-chip:hover:not(:has(button:disabled)),
+.oswf-save-chip--open {
+  background: #222222;
+  border-color: #00bfff;
+}
+
+.oswf-save-btn,
+.oswf-save-options-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.oswf-save-btn {
+  padding: 4px 9px 4px 10px;
+}
+
+.oswf-save-options-btn {
+  padding: 4px 7px;
+  color: #8fdfff;
+}
+
+.oswf-save-btn:hover:not(:disabled),
+.oswf-save-options-btn:hover:not(:disabled),
+.oswf-save-chip--open .oswf-save-options-btn {
+  background: rgba(0, 191, 255, 0.12);
+  color: #ffffff;
+}
+
+.oswf-save-btn:focus-visible,
+.oswf-save-options-btn:focus-visible {
+  outline: 2px solid #00bfff;
+  outline-offset: -2px;
+}
+
+.oswf-save-btn:disabled,
+.oswf-save-options-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.oswf-save-divider {
+  width: 1px;
+  align-self: stretch;
+  background: #2e2e2e;
+  flex-shrink: 0;
 }
 
 .banner-compare-remove-btn {
@@ -2376,7 +2451,8 @@ body,
 /* Domain label width override for export popovers so multi-word
    labels fit on one line without wrapping */
 .png-export-domain,
-.csv-export-domain {
+.csv-export-domain,
+.oswf-export-domain {
   width: 86px;
 }
 

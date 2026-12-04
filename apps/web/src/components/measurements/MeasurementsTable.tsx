@@ -210,8 +210,14 @@ export default function MeasurementsTable({ capture }: MeasurementsTableProps) {
   // Accumulate running statistics across viewport/cursor/gating/transform changes (Issue #280 AC1, F-DEDUP-SCOPE-1, F-REF-SIG-1)
   useEffect(() => {
     if (!isOpen || !capture) return;
-    const capId = capture.metadata?.timestamp14 ?? "capture";
-    const refCapId = refCapture?.metadata?.timestamp14 ?? "no-ref";
+    const capId =
+      capture.metadata?.capturedAt ??
+      capture.metadata?.timestamp14 ??
+      "capture";
+    const refCapId =
+      refCapture?.metadata?.capturedAt ??
+      refCapture?.metadata?.timestamp14 ??
+      "no-ref";
     const refSlip = timeSlipSamples ?? 0;
     const items: Array<{
       key: string;

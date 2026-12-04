@@ -14,8 +14,11 @@
 import {
   getChannelCatalog,
   isReferenceChannelId,
+  makeChannelId,
 } from "../capture/channelCatalog";
+import { resolveCaptureIdentityTimestamp } from "../capture/fvfNormalizer";
 import {
+  isChannelKey,
   isRefChannelKey,
   type ChannelKey,
 } from "../components/canvas/channelDisplay";
@@ -30,6 +33,7 @@ import { useLaneLayoutStore } from "./laneLayoutStore";
 import { useReferenceStore } from "./referenceStore";
 import { useViewportStore, type ChannelTag } from "./viewportStore";
 import { useZoomHistoryStore } from "./zoomHistoryStore";
+import { useOswfExportStore } from "./oswfExportStore";
 
 export interface ResetViewOptions {
   channelsOverride?: ChannelTag[];
@@ -118,6 +122,7 @@ function clearPrimarySessionState(): void {
   useLaneLayoutStore.getState().setFileKey(null);
   useChannelDisplayStore.getState().setFileKey(null);
   useZoomHistoryStore.getState().reset();
+  useOswfExportStore.getState().reset();
 }
 
 /**
@@ -139,13 +144,50 @@ function syncPrimaryCaptureStores(
   clearReference();
   clearSolo();
 
-  const fileKey = captureFileKey(fileName, capture.metadata.timestamp14);
+  const fileKey = captureFileKey(
+    fileName,
+    resolveCaptureIdentityTimestamp(capture.metadata),
+  );
   useChannelNamesStore.getState().setFileKey(fileKey);
   useLaneLayoutStore.getState().setFileKey(fileKey);
   useChannelDisplayStore.getState().setFileKey(fileKey);
 
+  // Restore or clear non-destructive custom names & Invert ± when opening an `.oswf` archive.
+  if (capture.userEdits?.channelNames) {
+    const namesStore = useChannelNamesStore.getState();
+    for (const [id, custom] of Object.entries(capture.userEdits.channelNames)) {
+      const trimmed = custom.trim();
+      if (trimmed) {
+        namesStore.setName(id, trimmed);
+      }
+    }
+  }
+  if (capture.userEdits !== undefined) {
+    const displayStore = useChannelDisplayStore.getState();
+    const invertMap = capture.userEdits.channelInvert ?? {};
+    for (const ch of capture.channels) {
+      if (isChannelKey(ch.name) && !isRefChannelKey(ch.name)) {
+        displayStore.setInverted(ch.name, invertMap[ch.name] === true);
+      }
+    }
+  }
+
   useZoomHistoryStore.getState().reset();
   useCursorStore.getState().initForCapture(capture.timestamps.length);
+
+  if (capture.channels.length > 0) {
+    const channelNames = capture.channels.map((c) => c.name);
+    const currentActive = useViewportStore.getState().activeChannels;
+    const hasAnyOverlap = channelNames.some((name) =>
+      currentActive.includes(name),
+    );
+    const hasCustomNonPaletteChannel = channelNames.some(
+      (name) => !isChannelKey(name) && !currentActive.includes(name),
+    );
+    if (!hasAnyOverlap || hasCustomNonPaletteChannel) {
+      useViewportStore.getState().setActiveChannels(channelNames);
+    }
+  }
 
   const curSelected = useViewportStore.getState().selectedChannel;
   const isValid =
@@ -201,9 +243,34 @@ export async function ingestReference(
   useChannelNamesStore
     .getState()
     .setRefFileKey(
-      captureFileKey(state.fileName, state.capture.metadata.timestamp14),
+      captureFileKey(
+        state.fileName,
+        resolveCaptureIdentityTimestamp(state.capture.metadata),
+      ),
     );
   useChannelDisplayStore.getState().clearRefTransforms();
+  if (state.capture.userEdits?.channelNames) {
+    const namesStore = useChannelNamesStore.getState();
+    for (const [id, custom] of Object.entries(
+      state.capture.userEdits.channelNames,
+    )) {
+      const trimmed = custom.trim();
+      if (trimmed) {
+        namesStore.setName(makeChannelId("reference", id), trimmed);
+      }
+    }
+  }
+  if (state.capture.userEdits?.channelInvert) {
+    const displayStore = useChannelDisplayStore.getState();
+    for (const [id, inv] of Object.entries(
+      state.capture.userEdits.channelInvert,
+    )) {
+      const refKey = makeChannelId("reference", id);
+      if (isChannelKey(refKey) && isRefChannelKey(refKey) && inv) {
+        displayStore.setInverted(refKey, true);
+      }
+    }
+  }
 }
 
 /**
@@ -247,6 +314,7 @@ export function returnToLanding(): void {
   useViewportStore.getState().reset();
   useCursorStore.getState().reset();
   useZoomHistoryStore.getState().reset();
+  useOswfExportStore.getState().reset();
   clearSolo();
   clearReference();
   useChannelNamesStore.getState().setFileKey(null);
@@ -265,6 +333,7 @@ export function resetSession(): void {
   useViewportStore.getState().reset();
   useCursorStore.getState().reset();
   useZoomHistoryStore.getState().reset();
+  useOswfExportStore.getState().reset();
   useChannelDisplayStore.getState().reset();
   useChannelNamesStore.getState().setFileKey(null);
   useChannelNamesStore.getState().setRefFileKey(null);
