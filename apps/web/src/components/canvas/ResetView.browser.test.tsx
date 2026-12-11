@@ -242,6 +242,7 @@ describe("Reset View (issue #248)", () => {
   });
 
   it("AC4+AC6: one click re-frames the physical capture fit and repaints immediately through the #245 path-cache discipline", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountFullUi();
     const capture = useCaptureStore.getState().capture!;
 
@@ -420,6 +421,10 @@ describe("Reset View (issue #248)", () => {
 
   it("Issue #263 AC2: in Overlay mode, clicking Reset View keeps the canvas in Overlay mode", async () => {
     const uplot = await mountFullUi();
+    await act(async () => {
+      useChannelDisplayStore.getState().setStackMode(false);
+    });
+    await settle(80);
     const capture = useCaptureStore.getState().capture!;
     const expected = computeCaptureFit(capture);
 

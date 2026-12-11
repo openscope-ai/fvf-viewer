@@ -590,6 +590,7 @@ describe("Ground flags on per-channel y-axis columns (issue #249)", () => {
   }, 60_000);
 
   it("review finding-1: with File 2 columns active, primary column clicks select the right channel and reference columns select nothing", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     await useReferenceStore
       .getState()
       .parseReferenceBuffer(await fixture(twoChMinUrlQ), "file2.fvf");
@@ -640,6 +641,7 @@ describe("Ground flags on per-channel y-axis columns (issue #249)", () => {
   }, 60_000);
 
   it("issue #372 AC1+AC2+AC6: suppresses channel's intersecting tick label at offset 0 in Overlay, Stack, and PNG exports while keeping ticks/grid", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountFullUi();
     const capture = useCaptureStore.getState().capture!;
     await act(async () => {
@@ -942,6 +944,7 @@ describe("Ground flags on per-channel y-axis columns (issue #249)", () => {
   });
 
   it("issue #372 AC5: reference-channel flag (Ref-A) suppresses its own 0 label and restores when moved", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     await useReferenceStore
       .getState()
       .parseReferenceBuffer(await fixture(twoChMinUrlQ), "file2.fvf");

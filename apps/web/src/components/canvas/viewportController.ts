@@ -1114,25 +1114,26 @@ export class ViewportController {
     const visibleKeys = laneChannels.map((lane) => ({
       scaleKey: lane.scaleKey,
     }));
-    if (visibleKeys.length === 0) return;
+    if (stackMode && visibleKeys.length === 0) return;
 
     const restoring = !stackMode && this.preStack.size > 0;
     if (!stackMode && !restoring) return;
 
     let bandStart = 0;
     const bandOf = (laneIndex: number): { start: number; fraction: number } => {
-      const fraction = fractions[laneIndex] ?? 1 / visibleKeys.length;
+      const fraction =
+        fractions[laneIndex] ?? 1 / Math.max(visibleKeys.length, 1);
       const start = bandStart;
       bandStart += fraction;
       return { start, fraction };
     };
 
     const apply = (): void => {
-      visibleKeys.forEach(({ scaleKey }, laneIndex) => {
-        const scale = instance.scales[scaleKey];
-        if (!scale || scale.min == null || scale.max == null) return;
-        const current = { min: scale.min, max: scale.max };
-        if (stackMode) {
+      if (stackMode) {
+        visibleKeys.forEach(({ scaleKey }, laneIndex) => {
+          const scale = instance.scales[scaleKey];
+          if (!scale || scale.min == null || scale.max == null) return;
+          const current = { min: scale.min, max: scale.max };
           if (!this.preStack.has(scaleKey)) {
             this.preStack.set(scaleKey, current);
           }
@@ -1140,13 +1141,16 @@ export class ViewportController {
           const band = bandOf(laneIndex);
           const lane = stackLaneBoundsWeighted(base, band.start, band.fraction);
           instance.setScale(scaleKey, { min: lane.min, max: lane.max });
-        } else {
-          const saved = this.preStack.get(scaleKey);
-          if (saved) {
+        });
+      } else {
+        // Restore saved Overlay bounds for every tracked channel, including any
+        // hidden in Stack mode before clearing preStack (#383 review finding).
+        for (const [scaleKey, saved] of this.preStack.entries()) {
+          if (instance.scales[scaleKey]) {
             instance.setScale(scaleKey, { min: saved.min, max: saved.max });
           }
         }
-      });
+      }
     };
 
     invalidateYAxisLayout(instance, !stackMode);
@@ -1259,13 +1263,111 @@ export class ViewportController {
     instance.redraw();
   }
 
-  /** Restores a zoom-history viewport snapshot (issue #287). */
+  /** Restores a zoom-history viewport snapshot, normalized to the active Stack/Overlay mode (issue #287, #383). */
   restoreSnapshot(target: ViewportSnapshot): void {
-    if (!this.instance) {
+    const instance = this.instance;
+    const capture = this.capture;
+    if (!instance || !capture) {
       useZoomHistoryStore.getState().setIsNavigating(false);
       return;
     }
-    applyViewportSnapshot(this.instance, target, this.preStack);
+
+    const stackMode = useChannelDisplayStore.getState().stackMode;
+    const refLanes = this.mountedRefLanes ?? [];
+    const catalog = getChannelCatalog(capture, {
+      referenceLaneCount: refLanes.length,
+    });
+    const displayConfigs = useChannelDisplayStore.getState().keyConfigs;
+    let captureFit: CaptureFit | null = null;
+    const getCaptureFit = (): CaptureFit => {
+      if (!captureFit) {
+        captureFit = computeCaptureFit(capture);
+      }
+      return captureFit;
+    };
+
+    const baseY: Record<string, Bounds> = {};
+    for (const ch of catalog.channels) {
+      const scale = instance.scales[ch.scaleKey];
+      if (!scale) continue;
+
+      const snapshotBounds =
+        target.preStack?.[ch.scaleKey] ?? target.y[ch.scaleKey];
+      if (snapshotBounds) {
+        baseY[ch.scaleKey] = { ...snapshotBounds };
+        continue;
+      }
+
+      const trackedPreStack = this.preStack.get(ch.scaleKey);
+      if (trackedPreStack) {
+        baseY[ch.scaleKey] = { ...trackedPreStack };
+        continue;
+      }
+
+      if (
+        !stackMode &&
+        scale.min != null &&
+        scale.max != null &&
+        Number.isFinite(scale.min) &&
+        Number.isFinite(scale.max)
+      ) {
+        baseY[ch.scaleKey] = { min: scale.min, max: scale.max };
+        continue;
+      }
+
+      const rawBounds =
+        ch.slot === "primary"
+          ? (getCaptureFit().channels[ch.slotIndex] ?? { min: -1, max: 1 })
+          : refLanes[ch.slotIndex]
+            ? refLaneFitBounds(refLanes[ch.slotIndex]!)
+            : { min: -1, max: 1 };
+      baseY[ch.scaleKey] = transformBounds(
+        rawBounds,
+        effectiveYScale(displayConfigs, ch.displayKey),
+        effectiveOffset(displayConfigs, ch.displayKey),
+        effectiveInverted(displayConfigs, ch.displayKey),
+      );
+    }
+
+    let adapted: ViewportSnapshot;
+    if (!stackMode) {
+      adapted = { x: target.x, y: baseY };
+    } else {
+      const laneChannels = catalog.visibleLanes();
+      const laneWeights = useLaneLayoutStore.getState().weights;
+      const fractions = laneFractions(
+        laneChannels.map((lane) => lane.displayKey),
+        laneWeights,
+      );
+      const stackedY: Record<string, Bounds> = { ...baseY };
+      let bandStart = 0;
+      const laneCount = Math.max(laneChannels.length, 1);
+      laneChannels.forEach((lane, laneIndex) => {
+        const base = baseY[lane.scaleKey];
+        const fraction = fractions[laneIndex] ?? 1 / laneCount;
+        const start = bandStart;
+        bandStart += fraction;
+        if (base) {
+          stackedY[lane.scaleKey] = stackLaneBoundsWeighted(
+            base,
+            start,
+            fraction,
+          );
+        }
+      });
+      adapted = {
+        x: target.x,
+        y: stackedY,
+        ...(Object.keys(baseY).length > 0 ? { preStack: baseY } : {}),
+      };
+    }
+
+    applyViewportSnapshot(instance, adapted, this.preStack);
+    syncChartAdapters(
+      instance,
+      getLiveRenderState(capture, { referenceLaneCount: refLanes.length }),
+      this.adapters,
+    );
     useZoomHistoryStore.getState().setIsNavigating(false);
   }
 

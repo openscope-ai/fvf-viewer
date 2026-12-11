@@ -337,7 +337,7 @@ describe("CaptureSession coordinator (issue #357)", () => {
     await ingestPrimary(new ArrayBuffer(8), "primary.fvf");
 
     useChannelDisplayStore.getState().setYScale("A", 180);
-    useChannelDisplayStore.getState().setStackMode(true);
+    useChannelDisplayStore.getState().setStackMode(false);
     useBadgePopoverStore.getState().setOpen("channel:A");
     useCursorStore.getState().toggleCursor("C1", 5);
 
@@ -354,7 +354,7 @@ describe("CaptureSession coordinator (issue #357)", () => {
     expect(useCursorStore.getState().c1Active).toBe(false);
     expect(useZoomHistoryStore.getState().canGoBack).toBe(false);
     expect(useChannelDisplayStore.getState().keyConfigs).toEqual({});
-    expect(useChannelDisplayStore.getState().stackMode).toBe(false);
+    expect(useChannelDisplayStore.getState().stackMode).toBe(true);
     expect(useChannelDisplayStore.getState().solo).toBeNull();
     expect(useChannelNamesStore.getState().fileKey).toBeNull();
     expect(useLaneLayoutStore.getState().fileKey).toBeNull();

@@ -115,6 +115,7 @@ describe("Ground markers, vertical offset & quick-stack (issue #98)", () => {
   });
 
   it("AC1 (#249): ground flags render on the channel's own axis column at the displayed 0V baseline and follow the offset", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountFullUi();
 
     const strip = document.querySelector(
@@ -465,6 +466,7 @@ describe("Ground markers, vertical offset & quick-stack (issue #98)", () => {
   });
 
   it("AC4: the Stack toggle partitions visible channels into equal lanes and Overlay restores", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountFullUi();
     const capture = useCaptureStore.getState().capture!;
     const visible = capture.channels.length; // all four visible by default

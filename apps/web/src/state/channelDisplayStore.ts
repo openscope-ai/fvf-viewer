@@ -45,7 +45,7 @@ function isChannelKey(value: unknown): value is ChannelKey {
   return (CHANNEL_DISPLAY_KEYS as readonly string[]).includes(value as string);
 }
 
-/** Storage shape: fileKey -> boolean (true = Stack mode; missing/false = Overlay mode). */
+/** Storage shape: fileKey -> boolean (false = Overlay mode; missing/true = Stack mode). */
 export type StoredStackModes = Record<string, boolean>;
 
 function readStoredStackModes(): StoredStackModes {
@@ -134,17 +134,17 @@ function writeStored(state: ChannelDisplayStoreState): void {
 export interface ChannelDisplayStoreState {
   /** Capture identity of the active file (fileName::timestamp14). */
   fileKey: string | null;
-  /** Swaps the active file (restoring its stored stack mode, or defaulting to Overlay). */
+  /** Swaps the active file (restoring its stored layout mode, or defaulting to Stack). */
   setFileKey: (fileKey: string | null) => void;
   /** Persisted per-channel display records — the source of truth. */
   keyConfigs: ChannelDisplayConfigs;
   /** Solo quick-knob state (null = no channel isolated). */
   solo: SoloState | null;
   /**
-   * Issue #98 Quick-Stack: Overlay (false, default) or Stack (true) —
+   * Issue #98 / #383 Quick-Stack: Stack (true, default) or Overlay (false) —
    * the canvas partitions visible channels into equal horizontal lanes
-   * while stacked. Persisted per capture identity in localStorage
-   * (fvf.stack-mode, issue #271).
+   * while stacked. Explicit Overlay overrides persist per capture identity
+   * in localStorage (fvf.stack-mode, issue #271 / #383).
    */
   stackMode: boolean;
   /** Toggles Overlay/Stack lane partitioning (issues #98, #271). */
@@ -246,17 +246,17 @@ export function createChannelDisplayStore() {
     fileKey: null,
     keyConfigs: initial.keyConfigs,
     solo: initial.solo,
-    stackMode: false,
+    stackMode: true,
 
     setFileKey: (fileKey) =>
       set(() => {
         if (!fileKey) {
-          return { fileKey: null, stackMode: false };
+          return { fileKey: null, stackMode: true };
         }
         const stored = readStoredStackModes();
         return {
           fileKey,
-          stackMode: stored[fileKey] === true,
+          stackMode: stored[fileKey] !== false,
         };
       }),
 
@@ -264,8 +264,8 @@ export function createChannelDisplayStore() {
       set((state) => {
         if (state.fileKey) {
           const stored = readStoredStackModes();
-          if (stacked) {
-            stored[state.fileKey] = true;
+          if (!stacked) {
+            stored[state.fileKey] = false;
           } else {
             delete stored[state.fileKey];
           }
@@ -341,7 +341,7 @@ export function createChannelDisplayStore() {
 
     reset: () => {
       commit(set, () => ({ keyConfigs: {}, solo: null }));
-      set(() => ({ fileKey: null, stackMode: false }));
+      set(() => ({ fileKey: null, stackMode: true }));
     },
   }));
 }

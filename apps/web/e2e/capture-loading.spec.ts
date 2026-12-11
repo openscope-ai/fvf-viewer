@@ -165,3 +165,46 @@ test("double-drop: loading a second capture replaces the first", async ({
     "500 samples",
   );
 });
+
+test("issue #383: fresh captures open in Stack mode by default and explicit Overlay selection persists per file", async ({
+  page,
+}) => {
+  await openApp(page);
+  await loadCapture(page, "en4ch10k");
+
+  await expect(page.getByTestId("stack-mode-stack")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByTestId("stack-mode-overlay")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+
+  await page.getByTestId("stack-mode-overlay").click();
+  await expect(page.getByTestId("stack-mode-overlay")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // Explicit Overlay override persists across reload for the same capture identity.
+  await page.reload();
+  await loadCapture(page, "en4ch10k");
+  await expect(page.getByTestId("stack-mode-overlay")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  // Returning to Stack restores Stack default and persists across reload.
+  await page.getByTestId("stack-mode-stack").click();
+  await expect(page.getByTestId("stack-mode-stack")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.reload();
+  await loadCapture(page, "en4ch10k");
+  await expect(page.getByTestId("stack-mode-stack")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});

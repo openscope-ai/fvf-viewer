@@ -20,7 +20,12 @@ export const UNIT_FALLBACK = "raw";
 
 /** Instrument saturation rails mirrored from `records.rs` (issue #104). */
 export const SATURATED_HIGH_RAIL = 2147483647; // i32::MAX
-export const SATURATED_LOW_RAILS = [-2147483648, -2147483646]; // i32::MIN, i32::MIN + 2
+export const SATURATED_LOW_RAIL_MIN = -2147483648; // i32::MIN
+export const SATURATED_LOW_RAIL_ALT = -2147483646; // i32::MIN + 2
+export const SATURATED_LOW_RAILS = [
+  SATURATED_LOW_RAIL_MIN,
+  SATURATED_LOW_RAIL_ALT,
+];
 
 /** Trim float noise the way axis ticks do: six significant figures. */
 export function trimFloat(value: number): string {

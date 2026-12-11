@@ -247,6 +247,7 @@ describe("Stack-view lane resizing (issue #251)", () => {
   });
 
   it("AC4: after resizing, each lane's scale window matches its height fraction and pan/zoom keeps working per lane", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountFullUi();
     const baseSpan = (index: number): number => {
       const s = uplot.scales[yScaleKey(index)]!;

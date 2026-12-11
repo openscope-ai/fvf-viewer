@@ -380,6 +380,7 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   }
 
   it("AC: toggling channel visibility updates trace display without modifying any Y-scale min/max bounds", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const { capture, uplot } = await mountCapture();
     const initialInstance = uplot;
 
@@ -436,6 +437,7 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   });
 
   it("AC: Fit Waveform restores full capture timestamp bounds on X and per-channel optimal dynamic margins on every Y scale", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const { capture, uplot } = await mountCapture();
 
     // Simulate a zoomed-in viewport (native drag zoom drives setScale too)
@@ -497,6 +499,7 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   });
 
   it("AC1-AC4 (#129): computeCaptureFit and uPlot initial mount align the zero value of all y-axes at vertical center", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const { uplot, capture } = await mountCapture();
 
     // AC1: Every channel's Y axis scale is symmetric around zero
@@ -874,6 +877,7 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   });
 
   it("AC: 2D box drag updates X and every visible Y scale to dragged rectangle values", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const { capture, uplot } = await mountCapture();
 
     // Expected values, independently converted from the pre-drag scales:
@@ -907,6 +911,7 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   });
 
   it("AC: multiple consecutive nested box-zooms maintain accurate value alignment without coordinate drift", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const { capture, uplot } = await mountCapture();
 
     const zoomTargets = [
@@ -1150,6 +1155,7 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   });
 
   it("AC (Issue #373): Escape and blur clear Stack drag tint, bare clicks do not show tint, and Overlay mode remains unclamped without tint", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const { capture, uplot } = await mountCapture();
     const overlay = boxZoomOverlay();
     const tint = boxZoomLaneTint();
@@ -1801,21 +1807,37 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
 
       const capture = useCaptureStore.getState().capture!;
       const expected = computeCaptureFit(capture);
+      expect(useChannelDisplayStore.getState().stackMode).toBe(true);
 
       // AC1: initial view is the full-capture 100% fit (scales committed,
-      // never left null waiting on a deferred fit). Every channel owns its
-      // fitted scale; the axis opens on the first visible channel (A).
+      // never left null waiting on a deferred fit). Default Stack mode
+      // partitions all visible channels into equal lanes.
       expect(uplot.scales.x?.min).toBe(expected.xMin);
       expect(uplot.scales.x?.max).toBe(expected.xMax);
+      const laneCount = capture.channels.length;
+      const bands = laneBandsCss(uplot, getLiveRenderState(capture));
+      expect(bands.length).toBe(laneCount);
       capture.channels.forEach((_channel, index) => {
         const key = yScaleKey(index);
-        expect(uplot.scales[key]?.min).toBe(expected.channels[index]!.min);
-        expect(uplot.scales[key]?.max).toBe(expected.channels[index]!.max);
+        const scale = uplot.scales[key];
+        expect(scale?.min).not.toBeNull();
+        expect(scale?.max).not.toBeNull();
+        const unstackedSpan =
+          expected.channels[index]!.max - expected.channels[index]!.min;
+        expect(scale!.max! - scale!.min!).toBeCloseTo(
+          unstackedSpan * laneCount,
+          4,
+        );
+        const band = bands[index]!;
+        expect(uplot.valToPos(0, key)).toBeCloseTo(
+          (band.top + band.bottom) / 2,
+          1,
+        );
       });
       expect(uplot.axes.find((a) => a.scale === "y0")).toBeDefined();
       const storeFit = useViewportStore.getState();
-      expect(storeFit.yMin).toBe(expected.channels[0]!.min);
-      expect(storeFit.yMax).toBe(expected.channels[0]!.max);
+      expect(storeFit.yMin).toBe(uplot.scales.y0?.min);
+      expect(storeFit.yMax).toBe(uplot.scales.y0?.max);
 
       // AC2: bottom X axis is shown with real tick values on first render.
       expect(axisShow(uplot, 0)).toBe(true);
@@ -2036,6 +2058,18 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
     expect(inspectAxis(axisB).grid?.show).toBe(true);
     expect(inspectAxis(axisA).grid?.show).toBe(false);
 
+    // Zoom Y out so empty plot margin well beyond FOCUS_CLICK_SNAP_PX (48px)
+    // exists in Stack mode around both dense full-swing traces.
+    await act(async () => {
+      const s0 = uplot.scales.y0!;
+      const s1 = uplot.scales.y1!;
+      uplot.batch(() => {
+        uplot.setScale("y0", { min: s0.min! * 4, max: s0.max! * 4 });
+        uplot.setScale("y1", { min: s1.min! * 4, max: s1.max! * 4 });
+      });
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
     // Far click outside snap radius preserves current selection
     const rect = uplot.over.getBoundingClientRect();
     const sample = flatSampleIdx(uplot, 2);
@@ -2043,9 +2077,25 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
     const posX = uplot.valToPos(time, "x");
     const laneA = uplot.data[1] as Float32Array;
     const laneB = uplot.data[2] as Float32Array;
-    const yA = uplot.valToPos(laneA[sample]!, "y0");
-    const yB = uplot.valToPos(laneB[sample]!, "y1");
-    const farY = Math.min(yA, yB) > 70 ? 10 : rect.height - 10;
+    const from = Math.max(0, sample - 12);
+    const to = Math.min(laneA.length - 1, sample + 12);
+    let farY = 15;
+    let bestDist = -1;
+    for (let y = 10; y <= rect.height - 10; y += 5) {
+      let minDist = Number.POSITIVE_INFINITY;
+      for (let s = from; s <= to; s += 1) {
+        minDist = Math.min(
+          minDist,
+          Math.abs(uplot.valToPos(laneA[s]!, "y0") - y),
+          Math.abs(uplot.valToPos(laneB[s]!, "y1") - y),
+        );
+      }
+      if (minDist > bestDist) {
+        bestDist = minDist;
+        farY = y;
+      }
+    }
+    expect(bestDist).toBeGreaterThan(58);
     await clickPlot(uplot, {
       clientX: rect.left + posX,
       clientY: rect.top + farY,
@@ -2317,17 +2367,17 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
   });
 
   // ---------------------------------------------------------------------
-  describe("Per-file Stack/Overlay mode persistence & atomic Stack initialization (issue #271)", () => {
-    it("AC1: New, previously unseen .fvf captures open in the default Overlay mode (stackMode: false)", async () => {
-      // Prior file was in Stack mode in storage
+  describe("Per-file Stack/Overlay mode persistence & atomic Stack initialization (issue #271 / #383)", () => {
+    it("AC1: New, previously unseen .fvf captures open in the default Stack mode (stackMode: true)", async () => {
+      // Prior file was explicitly switched to Overlay mode in storage
       window.localStorage.setItem(
         STACK_MODE_STORAGE_KEY,
-        JSON.stringify({ "prior-file.fvf::20261009080000": true }),
+        JSON.stringify({ "prior-file.fvf::20261009080000": false }),
       );
       useChannelDisplayStore
         .getState()
         .setFileKey("prior-file.fvf::20261009080000");
-      expect(useChannelDisplayStore.getState().stackMode).toBe(true);
+      expect(useChannelDisplayStore.getState().stackMode).toBe(false);
 
       // Now ingest a brand new, previously unseen capture
       await ingestPrimary(await fixture(fourChUrl), "fresh-unseen.fvf");
@@ -2352,10 +2402,63 @@ describe("Oscilloscope canvas wrapper (browser)", () => {
       const uplot = mountedUplot!;
       expect(uplot).not.toBeNull();
 
-      // AC1: Opens in default Overlay mode (stackMode: false)
+      // AC1 (#383): Opens in default Stack mode (stackMode: true)
+      expect(useChannelDisplayStore.getState().stackMode).toBe(true);
+
+      // In Stack mode, scales reflect 4 equal lanes of the 100% fit bounds
+      const fit = computeCaptureFit(capture);
+      const laneCount = capture.channels.length;
+      expect(
+        uplot.scales[yScaleKey(0)]!.max! - uplot.scales[yScaleKey(0)]!.min!,
+      ).toBeCloseTo(
+        (fit.channels[0]!.max - fit.channels[0]!.min) * laneCount,
+        3,
+      );
+      expect(
+        uplot.scales[yScaleKey(1)]!.max! - uplot.scales[yScaleKey(1)]!.min!,
+      ).toBeCloseTo(
+        (fit.channels[1]!.max - fit.channels[1]!.min) * laneCount,
+        3,
+      );
+    });
+
+    it("AC2b (#383): Opening a capture previously saved in Overlay mode restores Overlay mode and unstacked bounds", async () => {
+      const savedBuf = await fixture(fourChUrl);
+      await ingestPrimary(savedBuf, "saved-overlay.fvf");
+      const firstCapture = useCaptureStore.getState().capture!;
+      const fileKey = captureFileKey(
+        "saved-overlay.fvf",
+        firstCapture.metadata.timestamp14,
+      )!;
+
+      // Persist explicit Overlay override for this capture identity, then reopen
+      window.localStorage.setItem(
+        STACK_MODE_STORAGE_KEY,
+        JSON.stringify({ [fileKey]: false }),
+      );
+      await ingestPrimary(await fixture(fourChUrl), "saved-overlay.fvf");
+      const capture = useCaptureStore.getState().capture!;
+
+      let mountedUplot: uPlot | null = null;
+      await act(async () => {
+        root.render(
+          <Oscilloscope
+            capture={capture}
+            onUPlotInit={(u) => {
+              mountedUplot = u;
+            }}
+          />,
+        );
+      });
+
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 60));
+      });
+
+      const uplot = mountedUplot!;
+      expect(uplot).not.toBeNull();
       expect(useChannelDisplayStore.getState().stackMode).toBe(false);
 
-      // In Overlay mode, scales match unstacked 100% fit bounds
       const fit = computeCaptureFit(capture);
       expect(uplot.scales[yScaleKey(0)]!.min).toBeCloseTo(
         fit.channels[0]!.min,

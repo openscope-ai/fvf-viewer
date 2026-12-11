@@ -257,6 +257,7 @@ describe("Y-axis width and axis geometry (Issue #60)", () => {
   });
 
   it("AC (Issue #144): channel titles clear the tick marks of the neighboring axis", () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = mountUPlot(createFourChannelCapture());
     // Axis order is [x, ...reversed channels]; every title except the
     // outermost sits immediately right of the next axis outward.

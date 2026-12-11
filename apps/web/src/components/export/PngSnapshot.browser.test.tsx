@@ -418,6 +418,10 @@ describe("PNG snapshot export (browser, issue #18)", () => {
   });
 
   it("print variant renders white background, dark graticule, contrast traces (AC #39)", async () => {
+    await act(async () => {
+      useChannelDisplayStore.getState().setStackMode(false);
+      await new Promise((r) => setTimeout(r, 80));
+    });
     const uplot = mountedUplot!;
     const total = capture.timestamps.length;
     const printOverlay: SnapshotOverlayState = {
@@ -547,6 +551,10 @@ describe("PNG snapshot export (browser, issue #18)", () => {
   });
 
   it("maintains device pixel ratio fidelity in the print variant", async () => {
+    await act(async () => {
+      useChannelDisplayStore.getState().setStackMode(false);
+      await new Promise((r) => setTimeout(r, 80));
+    });
     const uplot = mountedUplot!;
     const total = capture.timestamps.length;
 
@@ -1019,6 +1027,12 @@ describe("PNG snapshot export (browser, issue #18)", () => {
           copyBytes,
         };
       };
+
+      // Start from Overlay mode and let uPlot re-layout before reading Overlay bbox.
+      await act(async () => {
+        useChannelDisplayStore.getState().setStackMode(false);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      });
 
       const uplot = mountedUplot!;
       const bbox = uplot.bbox;

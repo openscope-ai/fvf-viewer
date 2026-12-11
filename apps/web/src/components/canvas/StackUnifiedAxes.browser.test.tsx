@@ -105,6 +105,7 @@ describe("Issue #268: Stack view horizontally aligned Y-axes single column & rec
   });
 
   it("AC1 & AC2: In Stack mode, all Y-axes horizontally align and bbox.left expands leftward reclaiming space", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountUi();
     const pxRatio = pxRatioOf(uplot);
 
@@ -162,6 +163,7 @@ describe("Issue #268: Stack view horizontally aligned Y-axes single column & rec
   });
 
   it("AC3 & AC4: Mode toggling round-trips cleanly between Overlay and Stack modes", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountUi();
     const pxRatio = pxRatioOf(uplot);
 

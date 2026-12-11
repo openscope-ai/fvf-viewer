@@ -428,6 +428,12 @@ describe("Dual-file comparison (issue #96)", () => {
     ) as HTMLElement & { __uplot?: uPlot };
     expect(oscContainer.__uplot).toBeDefined();
 
+    // Switch to Overlay so hiding channel D does not repartition stacked lanes.
+    await act(async () => {
+      useChannelDisplayStore.getState().setStackMode(false);
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
     await act(async () => {
       // Zoom/pan primary X and Y0 scales
       oscContainer.__uplot!.batch(() => {

@@ -7,7 +7,11 @@
  * metadata fields cleanly for backwards-compatible consumers and `.fvf` conformance.
  */
 
-import { SATURATED_HIGH_RAIL, SATURATED_LOW_RAILS } from "./channelUnits";
+import {
+  SATURATED_HIGH_RAIL,
+  SATURATED_LOW_RAIL_ALT,
+  SATURATED_LOW_RAIL_MIN,
+} from "./channelUnits";
 import type {
   CaptureMetadata,
   CaptureProvenance,
@@ -186,7 +190,10 @@ export function inferOverloadFlags(
     let code = 0;
     if (raw === SATURATED_HIGH_RAIL) {
       code = 1;
-    } else if (SATURATED_LOW_RAILS.includes(raw)) {
+    } else if (
+      raw === SATURATED_LOW_RAIL_MIN ||
+      raw === SATURATED_LOW_RAIL_ALT
+    ) {
       code = 2;
     }
     if (code !== 0) {
@@ -250,16 +257,24 @@ export function normalizeFvfParseResult(input: {
   const normalizedChannels: WaveformChannel[] = [];
   const channelOverloadCounts: number[] = [];
 
-  for (const ch of channels) {
-    const { overloadFlags, overloadCount } = ch.overloadFlags
-      ? {
-          overloadFlags: ch.overloadFlags,
-          overloadCount: ch.overloadFlags.reduce(
-            (acc, v) => acc + (v !== 0 ? 1 : 0),
-            0,
-          ),
+  for (let idx = 0; idx < channels.length; idx += 1) {
+    const ch = channels[idx]!;
+    let overloadFlags: Uint8Array | undefined;
+    let overloadCount = 0;
+
+    if (ch.overloadFlags) {
+      overloadFlags = ch.overloadFlags;
+      for (let i = 0; i < overloadFlags.length; i += 1) {
+        if (overloadFlags[i] !== 0) {
+          overloadCount += 1;
         }
-      : inferOverloadFlags(ch.rawCounts, ch.data);
+      }
+    } else if (metadata.channels[idx]?.saturatedSamples !== 0) {
+      const inferred = inferOverloadFlags(ch.rawCounts, ch.data);
+      overloadFlags = inferred.overloadFlags;
+      overloadCount = inferred.overloadCount;
+    }
+
     const kind: ChannelKind = ch.kind ?? (ch.derived ? "derived" : "analog");
     normalizedChannels.push({
       ...ch,

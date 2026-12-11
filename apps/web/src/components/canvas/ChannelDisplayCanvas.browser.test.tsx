@@ -120,6 +120,7 @@ describe("Channel display transforms on canvas (issue #224)", () => {
   });
 
   it("Fit Waveform frames the displayed trace through the transform", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountOscilloscope();
     const capture = useCaptureStore.getState().capture!;
 

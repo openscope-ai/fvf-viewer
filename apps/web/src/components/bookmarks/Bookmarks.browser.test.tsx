@@ -125,6 +125,11 @@ describe("Bookmarks and annotations (browser, issue #289)", () => {
 
   it("AC1/AC2/AC5: creates via canvas right-click (Overlay & Stack defaults), shows hover tooltip, edits via flag click, and survives Reset View", async () => {
     await mountAppWithCapture();
+    expect(useChannelDisplayStore.getState().stackMode).toBe(true);
+    await act(async () => {
+      useChannelDisplayStore.getState().setStackMode(false);
+      await new Promise((r) => setTimeout(r, 60));
+    });
     const u = getUplot();
     const over = u.over;
     const overRect = over.getBoundingClientRect();

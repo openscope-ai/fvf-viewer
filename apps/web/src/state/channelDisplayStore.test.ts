@@ -110,32 +110,32 @@ describe("channelDisplayStore (issue #224)", () => {
     });
   });
 
-  it("issue #98 / #271: stack mode toggles in-memory and resets", async () => {
+  it("issue #98 / #271 / #383: stack mode toggles in-memory and resets to Stack default", async () => {
     const { display } = await importStores();
     const store = display.useChannelDisplayStore.getState();
-    expect(store.stackMode).toBe(false);
-    store.setStackMode(true);
-    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
-
-    // reset() collapses back to Overlay.
-    display.useChannelDisplayStore.getState().reset();
+    expect(store.stackMode).toBe(true);
+    store.setStackMode(false);
     expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
+
+    // reset() restores the default Stack mode.
+    display.useChannelDisplayStore.getState().reset();
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
     expect(display.useChannelDisplayStore.getState().fileKey).toBeNull();
   });
 
-  it("issue #271: persists stack mode per capture file identity, defaulting unseen files to Overlay", async () => {
+  it("issue #271 / #383: persists stack mode per capture file identity, defaulting unseen files to Stack", async () => {
     const { display } = await importStores();
     const store = display.useChannelDisplayStore.getState();
 
-    // Opening unseen capture A defaults to Overlay (false).
+    // Opening unseen capture A defaults to Stack (true).
     store.setFileKey("captureA.fvf::20261009120000");
-    expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
-
-    // Toggling to Stack mode persists to STACK_KEY under capture A's identity.
-    display.useChannelDisplayStore.getState().setStackMode(true);
     expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
+
+    // Toggling to Overlay mode persists false to STACK_KEY under capture A's identity.
+    display.useChannelDisplayStore.getState().setStackMode(false);
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
     const raw = JSON.parse(backing.get(STACK_KEY)!) as Record<string, boolean>;
-    expect(raw["captureA.fvf::20261009120000"]).toBe(true);
+    expect(raw["captureA.fvf::20261009120000"]).toBe(false);
 
     // Global KEY must NOT carry stackMode (no global mode pollution).
     vi.advanceTimersByTime(200);
@@ -147,29 +147,30 @@ describe("channelDisplayStore (issue #224)", () => {
       expect(globalRaw.stackMode).toBeUndefined();
     }
 
-    // Opening unseen capture B defaults to Overlay (false).
+    // Opening unseen capture B defaults to Stack (true).
     display.useChannelDisplayStore
       .getState()
       .setFileKey("captureB.fvf::20261009130000");
-    expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
 
-    // Re-opening capture A restores Stack mode (true).
+    // Re-opening capture A restores Overlay mode (false).
     display.useChannelDisplayStore
       .getState()
       .setFileKey("captureA.fvf::20261009120000");
-    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
-
-    // Toggling capture A back to Overlay removes its entry from storage.
-    display.useChannelDisplayStore.getState().setStackMode(false);
     expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
+
+    // Toggling capture A back to Stack removes its entry from storage.
+    display.useChannelDisplayStore.getState().setStackMode(true);
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
     expect(backing.has(STACK_KEY)).toBe(false);
   });
 
-  it("issue #271: drops non-boolean persisted stackMode entries and handles corrupted JSON", async () => {
+  it("issue #271 / #383: drops non-boolean persisted stackMode entries and handles corrupted JSON", async () => {
     backing.set(
       STACK_KEY,
       JSON.stringify({
         "valid.fvf::1": true,
+        "validOverlay.fvf::1b": false,
         "invalid.fvf::2": "yes",
         "invalidNum.fvf::3": 1,
       }),
@@ -178,11 +179,21 @@ describe("channelDisplayStore (issue #224)", () => {
     display.useChannelDisplayStore.getState().setFileKey("valid.fvf::1");
     expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
 
-    display.useChannelDisplayStore.getState().setFileKey("invalid.fvf::2");
+    display.useChannelDisplayStore
+      .getState()
+      .setFileKey("validOverlay.fvf::1b");
     expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
 
+    display.useChannelDisplayStore.getState().setFileKey("invalid.fvf::2");
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
+
     display.useChannelDisplayStore.getState().setFileKey("invalidNum.fvf::3");
-    expect(display.useChannelDisplayStore.getState().stackMode).toBe(false);
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
+
+    // Corrupted JSON in STACK_KEY falls back gracefully to Stack default (true).
+    backing.set(STACK_KEY, "{not valid json");
+    display.useChannelDisplayStore.getState().setFileKey("corrupt.fvf::4");
+    expect(display.useChannelDisplayStore.getState().stackMode).toBe(true);
   });
 
   it("prunes fields back at defaults and drops empty records", async () => {

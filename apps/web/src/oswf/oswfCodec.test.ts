@@ -134,13 +134,24 @@ describe(".oswf v1 codec conformance", () => {
         expect(rtCh.name).toBe(origCh.name);
         expect(rtCh.label).toBe(origCh.label);
         expect(rtCh.data.length).toBe(origCh.data.length);
+        let mismatchIndex = -1;
         for (let i = 0; i < origCh.data.length; i += 1) {
-          if (Number.isNaN(origCh.data[i]!)) {
-            expect(Number.isNaN(rtCh.data[i]!)).toBe(true);
-          } else {
-            expect(rtCh.data[i]).toBe(origCh.data[i]);
+          const expected = origCh.data[i]!;
+          const actual = rtCh.data[i]!;
+          const matches = Number.isNaN(expected)
+            ? Number.isNaN(actual)
+            : Object.is(actual, expected);
+          if (!matches) {
+            mismatchIndex = i;
+            break;
           }
         }
+        const formatSample = (v: number | undefined): string =>
+          Object.is(v, -0) ? "-0" : String(v);
+        expect(
+          mismatchIndex,
+          `${fixture.file} channel ${origCh.name}: sample mismatch at index ${mismatchIndex} (expected ${formatSample(origCh.data[mismatchIndex])}, actual ${formatSample(rtCh.data[mismatchIndex])})`,
+        ).toBe(-1);
         // Overload stream omitted when channel had 0 overload samples
         if (!origCh.overloadFlags) {
           expect(rtCh.overloadFlags).toBeUndefined();

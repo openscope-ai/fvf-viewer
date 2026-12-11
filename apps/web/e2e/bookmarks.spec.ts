@@ -53,6 +53,17 @@ test("Bookmarks CRUD, mutual exclusion, jump, reload persistence, PNG toggle, an
 
   await loadCapture(page, "en4ch10k");
 
+  // Unseen captures default to Stack mode (#383); verify and switch to Overlay for step 1.
+  await expect(page.getByTestId("stack-mode-stack")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByTestId("stack-mode-overlay").click();
+  await expect(page.getByTestId("stack-mode-overlay")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
   // 1. Right-click empty plot area in Overlay mode -> Add bookmark here
   const box = await plotBox(page);
   await page.mouse.click(box.x + box.width * 0.35, box.y + box.height * 0.5, {

@@ -605,7 +605,7 @@ describe("PNG export options popover (issue #252)", () => {
     const diff = countGridPixels(withGrid.canvas, withoutGrid.canvas);
     expect(diff).toBeGreaterThan(100);
     // And the on-screen view keeps its graticule (export args only).
-    expect(useChannelDisplayStore.getState().stackMode).toBe(false);
+    expect(useChannelDisplayStore.getState().stackMode).toBe(true);
     const liveRow = uplot.ctx.getImageData(
       uplot.bbox.left + 60,
       uplot.bbox.top + Math.round(0.25 * uplot.bbox.height),

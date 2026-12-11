@@ -2,9 +2,9 @@
  * Real-Worker IPC tests (issue #9, chromium via Playwright): wire-level
  * transfer assertions on PARSE_SUCCESS payloads, successive-parse
  * survival in one worker session (no detached-ArrayBuffer fallout),
- * typed errors end-to-end, and the 250,000-point main-thread budget
- * (median-of-5 `performance.now()` round-trips; escape hatch
- * `VITE_TEST_TIMING_BUDGET_MS`, controller-only and explicit).
+ * typed errors end-to-end, main-thread non-blocking responsiveness
+ * (`VITE_TEST_MAIN_THREAD_BUDGET_MS`, default 16 ms), and the 250,000-point
+ * worker round-trip budget (ADR 0001: 50 ms; `VITE_TEST_TIMING_BUDGET_MS`).
  */
 
 import { describe, expect, it } from "vitest";
@@ -111,8 +111,198 @@ describe("parse worker IPC (chromium)", () => {
     expect(typed.details).toContain("58");
   });
 
-  it("keeps the 250k-point round-trip inside the main-thread budget", async () => {
-    const budget = Number(import.meta.env.VITE_TEST_TIMING_BUDGET_MS ?? 16);
+  it("keeps main-thread dispatch, event loop, and in-flight rAF overrun inside 16 ms during 250k worker parses", async () => {
+    const budget = Number(
+      import.meta.env.VITE_TEST_MAIN_THREAD_BUDGET_MS ?? 16,
+    );
+    const template = await fixture(deepUrl);
+
+    const nextAnimationFrame = (timeoutMs: number): Promise<number> =>
+      new Promise<number>((resolve, reject) => {
+        let handle = 0;
+        const timer = setTimeout(() => {
+          cancelAnimationFrame(handle);
+          reject(new Error("requestAnimationFrame timed out"));
+        }, timeoutMs);
+        handle = requestAnimationFrame((now) => {
+          clearTimeout(timer);
+          resolve(now);
+        });
+      });
+
+    // Warm-up (worker boot + JIT) is excluded from the measurement.
+    await parseCaptureBuffer(template.slice(0));
+
+    // Self-calibrate idle rAF cadence over 4 frames (3 deltas), matching
+    // benchmarkSupport.ts, clamped at 20 ms so idle jitter never loosens budget.
+    const idleDeltas: number[] = [];
+    let prevIdle = await nextAnimationFrame(1000);
+    for (let i = 0; i < 3; i += 1) {
+      const nextIdle = await nextAnimationFrame(1000);
+      idleDeltas.push(nextIdle - prevIdle);
+      prevIdle = nextIdle;
+    }
+    idleDeltas.sort((a, b) => a - b);
+    const idleMedian = idleDeltas[1] ?? 16.7;
+    const baselineFrameMs = Math.min(idleMedian, 20);
+
+    // Measure 5 independent rounds; within each round record the maximum
+    // dispatch duration, maximum event-loop tick gap, and maximum in-flight rAF
+    // overrun so no individual stall inside a round can be hidden behind
+    // shorter samples, while median-of-5 resists isolated VM jitter.
+    const rounds = 5;
+    const targetFrames = 3;
+    const maxDispatches = 120;
+    const roundMaxDispatches: number[] = [];
+    const roundMaxStalls: number[] = [];
+    const roundMaxRafOverruns: number[] = [];
+
+    for (let round = 0; round < rounds; round += 1) {
+      let lastRaf = await nextAnimationFrame(1000);
+      const allParses: Promise<ParsedCapture>[] = [];
+
+      let active = true;
+      let inFlight = 0;
+      let dispatched = 0;
+      let inFlightFrames = 0;
+      let tickCount = 0;
+      let maxDispatchMs = 0;
+      let maxStallMs = 0;
+      let maxRafOverrunMs = 0;
+      let lastTick = performance.now();
+      let tickTimerId: ReturnType<typeof setTimeout> | undefined;
+      let watchdogTimerId: ReturnType<typeof setTimeout> | undefined;
+      let rafId: number | undefined;
+
+      let failMeasurement!: (error: unknown) => void;
+      let finishMeasurement!: () => void;
+      const framesDone = new Promise<void>((resolve, reject) => {
+        finishMeasurement = resolve;
+        failMeasurement = reject;
+      });
+
+      const tick = (): void => {
+        const now = performance.now();
+        tickCount += 1;
+        maxStallMs = Math.max(maxStallMs, now - lastTick);
+        lastTick = now;
+        if (active) {
+          tickTimerId = setTimeout(tick, 0);
+        }
+      };
+
+      const dispatchOne = (): void => {
+        const buffer = template.slice(0);
+        const start = performance.now();
+        const pendingParse = parseCaptureBuffer(buffer);
+        maxDispatchMs = Math.max(maxDispatchMs, performance.now() - start);
+        inFlight += 1;
+        dispatched += 1;
+        allParses.push(pendingParse);
+        pendingParse.then(
+          () => {
+            inFlight -= 1;
+            if (
+              active &&
+              inFlightFrames < targetFrames &&
+              dispatched < maxDispatches
+            ) {
+              dispatchOne();
+            }
+          },
+          (error: unknown) => {
+            inFlight -= 1;
+            if (active) {
+              active = false;
+              failMeasurement(error);
+            }
+          },
+        );
+      };
+
+      const onFrame = (now: number): void => {
+        const delta = now - lastRaf;
+        lastRaf = now;
+        if (inFlight > 0) {
+          inFlightFrames += 1;
+          maxRafOverrunMs = Math.max(
+            maxRafOverrunMs,
+            Math.max(0, delta - baselineFrameMs),
+          );
+        }
+        if (inFlightFrames >= targetFrames) {
+          active = false;
+          if (watchdogTimerId !== undefined) {
+            clearTimeout(watchdogTimerId);
+            watchdogTimerId = undefined;
+          }
+          finishMeasurement();
+          return;
+        }
+        if (active) {
+          rafId = requestAnimationFrame(onFrame);
+        }
+      };
+
+      try {
+        watchdogTimerId = setTimeout(() => {
+          if (active) {
+            active = false;
+            failMeasurement(
+              new Error(
+                `in-flight rAF responsiveness timed out after ${inFlightFrames}/${targetFrames} frames (round ${round + 1})`,
+              ),
+            );
+          }
+        }, 1000);
+        tickTimerId = setTimeout(tick, 0);
+        // Kick off 2 concurrent parses so the worker stays continuously busy
+        // while the animation frames fire.
+        dispatchOne();
+        dispatchOne();
+        rafId = requestAnimationFrame(onFrame);
+
+        await framesDone;
+        const results = await Promise.all(allParses);
+        for (const parsed of results) {
+          expect(parsed.channels[0]?.data.length).toBe(250_000);
+        }
+        expect(inFlightFrames).toBeGreaterThanOrEqual(targetFrames);
+        expect(tickCount).toBeGreaterThan(0);
+
+        roundMaxDispatches.push(maxDispatchMs);
+        roundMaxStalls.push(maxStallMs);
+        roundMaxRafOverruns.push(maxRafOverrunMs);
+      } finally {
+        active = false;
+        if (tickTimerId !== undefined) clearTimeout(tickTimerId);
+        if (watchdogTimerId !== undefined) clearTimeout(watchdogTimerId);
+        if (rafId !== undefined) cancelAnimationFrame(rafId);
+        await Promise.allSettled(allParses);
+      }
+    }
+
+    const medianOf = (values: number[]): number => {
+      const sorted = [...values].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)] ?? Number.POSITIVE_INFINITY;
+    };
+
+    expect(
+      medianOf(roundMaxDispatches),
+      `round max dispatch medians [${roundMaxDispatches.join(", ")}] ms vs budget ${budget} ms`,
+    ).toBeLessThan(budget);
+    expect(
+      medianOf(roundMaxStalls),
+      `round max tick stall medians [${roundMaxStalls.join(", ")}] ms vs budget ${budget} ms`,
+    ).toBeLessThan(budget);
+    expect(
+      medianOf(roundMaxRafOverruns),
+      `round max in-flight rAF overrun medians [${roundMaxRafOverruns.join(", ")}] ms (baseline ${baselineFrameMs.toFixed(2)} ms) vs budget ${budget} ms`,
+    ).toBeLessThan(budget);
+  });
+
+  it("keeps the 250k-point worker round-trip inside the 50 ms ADR 0001 budget", async () => {
+    const budget = Number(import.meta.env.VITE_TEST_TIMING_BUDGET_MS ?? 50);
     const template = await fixture(deepUrl);
 
     // Warm-up (worker boot + JIT) is excluded from the measurement.

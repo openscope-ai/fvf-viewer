@@ -353,6 +353,7 @@ describe("Stack-view lane-scoped axis columns + separators (issue #250)", () => 
   });
 
   it("AC3: Overlay mode keeps full-height columns and draws no separators", async () => {
+    useChannelDisplayStore.getState().setStackMode(false);
     const uplot = await mountFullUi();
     await settle();
     const pxRatio = pxRatioOf(uplot);
