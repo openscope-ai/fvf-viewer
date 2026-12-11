@@ -7,6 +7,7 @@
 import type { ParsedCapture } from "../../types/capture";
 import { getChannelCatalog } from "../../capture/channelCatalog";
 import { useChannelDisplayStore } from "../../state/channelDisplayStore";
+import { useBookmarksStore } from "../../state/bookmarksStore";
 import { useLaneLayoutStore } from "../../state/laneLayoutStore";
 import { useReferenceStore } from "../../state/referenceStore";
 import { useThemeStore } from "../../state/themeStore";
@@ -38,6 +39,7 @@ export function getLiveRenderState(
   const theme = useThemeStore.getState().theme;
   const palette = resolveThemePalette(theme);
   const customColors = usePaletteStore.getState().customColors;
+  const bookmarksState = useBookmarksStore.getState();
 
   return {
     capture,
@@ -45,6 +47,8 @@ export function getLiveRenderState(
     stackMode: displayState.stackMode,
     laneWeights,
     displayConfigs: displayState.keyConfigs,
+    bookmarks: bookmarksState.bookmarks,
+    highlightedBookmarkId: bookmarksState.highlightedBookmarkId,
     chrome: {
       background: palette.background,
       grid: palette.grid,
@@ -57,6 +61,11 @@ export function getLiveRenderState(
       fillBackground: true,
       omitGrid: false,
       groundFlagText: palette.axisText,
+      bookmarkBg: palette.bookmarkBg,
+      bookmarkBorder: palette.bookmarkBorder,
+      bookmarkText: palette.bookmarkText,
+      bookmarkGuide: palette.bookmarkGuide,
+      bookmarkHighlight: palette.bookmarkHighlight,
       channelColor: (ch) => ch.color,
       channelStroke: (ch) => ch.stroke,
     },

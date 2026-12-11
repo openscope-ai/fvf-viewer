@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _This changelog records the public release history; releases appear here as they are published. Public history begins with 0.8.1._
 
+## [0.15.1] - 2026-12-11
+
+[v0.15.0...v0.15.1](https://github.com/openscope-ai/fvf-viewer/compare/v0.15.0...v0.15.1)
+
+### Added
+
+- Sample-pinned bookmarks and free-text annotations per capture identity ([#289](https://github.com/openscope-ai/fvf-viewer/issues/289)):
+  - Create, edit, and delete channel-tagged (`All` or Primary channel) bookmarks via canvas right-click, the `B` shortcut, or the docked `Bookmarks` panel (`+ Add [at C1|C2]`).
+  - Render top-inside-plot flag pills and vertical dotted guide lines via the unified `buildChartSpec` draw hook (with Stack-mode lane scoping, overlap staggering / `#N` fallback, and hover tooltips) in live canvas and PNG snapshots, plus a persisted `Bookmarks` (`On`/`Off`) option in `PngExportPopover`.
+  - Persist bookmarks locally per capture identity (`fvf.bookmarks`), survive `Reset View`, and round-trip `manifest.annotations` (`schemaVersion: "1.1.0"`) in `.oswf` archives 100% client-side.
+
 ## [0.15.0] - 2026-12-04
 
 [v0.14.3...v0.15.0](https://github.com/openscope-ai/fvf-viewer/compare/v0.14.3...v0.15.0)

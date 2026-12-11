@@ -7,10 +7,11 @@
  * TypeScript `ViewportController`.
  */
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import { useResizeObserver } from "../../hooks/useResizeObserver";
+import { useBookmarksStore } from "../../state/bookmarksStore";
 import { useCaptureStore } from "../../state/captureStore";
 import { useViewportStore } from "../../state/viewportStore";
 import { useZoomHistoryStore } from "../../state/zoomHistoryStore";
@@ -21,12 +22,17 @@ import { useChannelNamesStore } from "../../state/channelNamesStore";
 import { useLaneLayoutStore } from "../../state/laneLayoutStore";
 import { useReferenceStore } from "../../state/referenceStore";
 import { useCursorStore } from "../../state/cursorStore";
-import type { ParsedCapture } from "../../types/capture";
+import type { CaptureBookmark, ParsedCapture } from "../../types/capture";
 import { DARK_THEME, resolveThemePalette } from "./themePalette";
 import { NAVIGATION_HELP_SUMMARY } from "./navigationHelp";
 import { CursorReadoutCard } from "../cursors/CursorReadoutCard";
 import { CursorRecoveryBadges } from "../cursors/CursorRecoveryBadges";
-import { ViewportController } from "./viewportController";
+import BookmarkCanvasOverlay from "../bookmarks/BookmarkCanvasOverlay";
+import {
+  ViewportController,
+  type BookmarkContextMenuEvent,
+  type BookmarkHoverEvent,
+} from "./viewportController";
 
 export { DARK_THEME as THEME_COLORS };
 export {
@@ -69,6 +75,17 @@ export default function Oscilloscope({
   const stackMode = useChannelDisplayStore((state) => state.stackMode);
   const laneWeights = useLaneLayoutStore((state) => state.weights);
   const restoreRequest = useZoomHistoryStore((state) => state.restoreRequest);
+  const bookmarks = useBookmarksStore((state) => state.bookmarks);
+  const highlightedBookmarkId = useBookmarksStore(
+    (state) => state.highlightedBookmarkId,
+  );
+  const jumpRequest = useBookmarksStore((state) => state.jumpRequest);
+
+  const [bookmarkContextMenu, setBookmarkContextMenu] =
+    useState<BookmarkContextMenuEvent | null>(null);
+  const [bookmarkHover, setBookmarkHover] = useState<BookmarkHoverEvent | null>(
+    null,
+  );
 
   const {
     ref: containerRef,
@@ -80,8 +97,33 @@ export default function Oscilloscope({
   const controllerHostRef = useRef<HTMLDivElement | null>(null);
   const lastFitRequestRef = useRef(fitRequest);
   const lastRestoreRef = useRef<number | null>(null);
+  const lastJumpTokenRef = useRef<number | null>(null);
+  const lastBookmarkRenderRef = useRef<{
+    capture: ParsedCapture | null;
+    bookmarks: typeof bookmarks;
+    highlightedBookmarkId: string | null;
+  }>({ capture: null, bookmarks, highlightedBookmarkId });
   const sizeRef = useRef({ width, height });
   sizeRef.current = { width, height };
+
+  const handleBookmarkFlagClick = useCallback(
+    (bookmark: CaptureBookmark, clientX: number, clientY: number) => {
+      setBookmarkContextMenu(null);
+      useBookmarksStore.getState().openEditor({
+        mode: "edit",
+        bookmarkId: bookmark.id,
+        sampleIndex: bookmark.sampleIndex,
+        time: bookmark.time,
+        anchorX: clientX,
+        anchorY: clientY,
+      });
+    },
+    [],
+  );
+
+  const handleCloseContextMenu = useCallback(() => {
+    setBookmarkContextMenu(null);
+  }, []);
 
   // Destroy controller on unmount
   useEffect(() => {
@@ -123,18 +165,25 @@ export default function Oscilloscope({
       return;
     }
 
+    const callbacks = {
+      onUPlotInit,
+      onBookmarkContextMenu: setBookmarkContextMenu,
+      onBookmarkFlagClick: handleBookmarkFlagClick,
+      onBookmarkHoverChange: setBookmarkHover,
+    };
+
     let controller = controllerRef.current;
     if (!controller || controllerHostRef.current !== container) {
       controller?.destroy();
-      controller = new ViewportController(container, { onUPlotInit });
+      controller = new ViewportController(container, callbacks);
       controllerRef.current = controller;
       controllerHostRef.current = container;
     } else {
-      controller.setCallbacks({ onUPlotInit });
+      controller.setCallbacks(callbacks);
     }
 
     controller.syncCapture(capture, refLanes, sizeRef.current);
-  }, [capture, refLanes, onUPlotInit, containerRef]);
+  }, [capture, refLanes, onUPlotInit, containerRef, handleBookmarkFlagClick]);
 
   // Responsive resize
   useEffect(() => {
@@ -188,6 +237,36 @@ export default function Oscilloscope({
     controllerRef.current?.restoreSnapshot(restoreRequest.target);
   }, [restoreRequest]);
 
+  // Bookmark marker redraws & clear stale hover on bookmark mutations
+  useEffect(() => {
+    const prev = lastBookmarkRenderRef.current;
+    lastBookmarkRenderRef.current = {
+      capture,
+      bookmarks,
+      highlightedBookmarkId,
+    };
+    if (prev.capture !== capture) {
+      return;
+    }
+    if (
+      prev.bookmarks === bookmarks &&
+      prev.highlightedBookmarkId === highlightedBookmarkId
+    ) {
+      return;
+    }
+    setBookmarkHover(null);
+    controllerRef.current?.redraw();
+  }, [capture, bookmarks, highlightedBookmarkId]);
+
+  // Jump-to-bookmark centering
+  useEffect(() => {
+    if (!jumpRequest || jumpRequest.token === lastJumpTokenRef.current) {
+      return;
+    }
+    lastJumpTokenRef.current = jumpRequest.token;
+    controllerRef.current?.jumpToBookmark(jumpRequest.sampleIndex);
+  }, [jumpRequest]);
+
   if (!capture || capture.channels.length === 0) {
     return (
       <div
@@ -228,6 +307,13 @@ export default function Oscilloscope({
       />
       <CursorRecoveryBadges capture={capture} />
       <CursorReadoutCard capture={capture} />
+      <BookmarkCanvasOverlay
+        capture={capture}
+        controllerRef={controllerRef}
+        contextMenu={bookmarkContextMenu}
+        onCloseContextMenu={handleCloseContextMenu}
+        hoverInfo={bookmarkHover}
+      />
     </div>
   );
 }

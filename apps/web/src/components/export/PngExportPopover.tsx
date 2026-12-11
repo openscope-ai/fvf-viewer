@@ -35,6 +35,7 @@ export default function PngExportPopover(props: {
   const setReadoutCard = usePngExportStore((s) => s.setReadoutCard);
   const setCursors = usePngExportStore((s) => s.setCursors);
   const setGrid = usePngExportStore((s) => s.setGrid);
+  const setBookmarks = usePngExportStore((s) => s.setBookmarks);
   const setFileName = usePngExportStore((s) => s.setFileName);
   const captureFileName = useCaptureStore((s) => s.fileName);
 
@@ -132,6 +133,15 @@ export default function PngExportPopover(props: {
             options={[
               { value: true, label: "Include", testId: "png-grid-include" },
               { value: false, label: "Exclude", testId: "png-grid-exclude" },
+            ]}
+          />
+          <OptionChips<boolean>
+            label="Bookmarks"
+            value={settings.bookmarks}
+            onSelect={setBookmarks}
+            options={[
+              { value: true, label: "On", testId: "png-bookmarks-on" },
+              { value: false, label: "Off", testId: "png-bookmarks-off" },
             ]}
           />
           <div className="badge-setting-row">

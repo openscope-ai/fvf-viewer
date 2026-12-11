@@ -22,6 +22,12 @@ export interface ThemePalette {
   cursorHandleText: string;
   /** Graticule-matched accent tone for the t=0 trigger reference (issue #61). */
   triggerAccent: string;
+  /** Bookmark flag pill and guide line chrome (issue #289). */
+  bookmarkBg: string;
+  bookmarkBorder: string;
+  bookmarkText: string;
+  bookmarkGuide: string;
+  bookmarkHighlight: string;
   /** Per-channel trace strokes; keys are channel tags (A, B, C, D). */
   traces: Record<string, string>;
   /** Fallback stroke for unknown channel names. */
@@ -41,6 +47,11 @@ export const DARK_THEME: ThemePalette = {
   cursorY2: "#FF9100",
   cursorHandleText: "#000000",
   triggerAccent: "#555555",
+  bookmarkBg: "rgba(24, 28, 34, 0.92)",
+  bookmarkBorder: "#94A3B8",
+  bookmarkText: "#F1F5F9",
+  bookmarkGuide: "rgba(148, 163, 184, 0.65)",
+  bookmarkHighlight: "#38BDF8",
   traces: {
     A: "#FFD700",
     B: "#00BFFF",
@@ -75,6 +86,11 @@ export const LIGHT_THEME: ThemePalette = {
   cursorY2: "#E65100",
   cursorHandleText: "#FFFFFF",
   triggerAccent: "#888888",
+  bookmarkBg: "rgba(248, 250, 252, 0.94)",
+  bookmarkBorder: "#475569",
+  bookmarkText: "#0F172A",
+  bookmarkGuide: "rgba(71, 85, 105, 0.55)",
+  bookmarkHighlight: "#0284C7",
   traces: {
     // Issue #96: darkened secondary reference variants holding contrast
     // on the white canvas (same adaptation rule as the primaries).

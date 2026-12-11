@@ -35,6 +35,7 @@ import {
   drawTriggerGlyph,
   drawTriggerLine,
 } from "./triggerMarker";
+import { drawBookmarks } from "./bookmarkMarkers";
 import { slippedTriggerTime } from "./timeSlip";
 import type { TimeAxisAdapter } from "./timeAxis";
 import type { YAxisAdapter } from "./yAxis";
@@ -642,6 +643,7 @@ export function buildChartSpec(input: BuildChartSpecInput): Options {
               state.chrome.groundFlagText,
             );
           }
+          drawBookmarks(u, state);
         },
       ],
       setScale: [

@@ -4,6 +4,7 @@
  */
 
 import type {
+  CaptureBookmark,
   CaptureProvenance,
   CaptureScopeHints,
   CaptureUserEdits,
@@ -13,9 +14,15 @@ import type {
   TimeAxisSpec,
 } from "../types/capture";
 import { isParseErrorCode } from "../types/capture";
+import {
+  BOOKMARKS_MAX_COUNT,
+  BOOKMARK_LABEL_MAX_LENGTH,
+  BOOKMARK_NOTE_MAX_LENGTH,
+} from "../capture/bookmarks";
 
 export const OSWF_FORMAT = "oswf";
 export const OSWF_SCHEMA_VERSION = "1.0.0";
+export const OSWF_SCHEMA_VERSION_ANNOTATIONS = "1.1.0";
 export const OSWF_SUPPORTED_MAJOR = 1;
 
 /** Normative untrusted-archive caps (`spec/oswf-v1.md` Section 6). */
@@ -126,6 +133,10 @@ export interface OswfManifestProvenance extends CaptureProvenance {
   warnings?: ParseWarningPayload[];
 }
 
+export interface OswfManifestAnnotation extends Omit<CaptureBookmark, "time"> {
+  time?: number;
+}
+
 export interface OswfManifestV1 {
   format: "oswf";
   schemaVersion: string;
@@ -144,10 +155,10 @@ export interface OswfManifestV1 {
   derivedChannels?: OswfManifestDerivedChannel[];
   provenance?: OswfManifestProvenance;
   userEdits?: CaptureUserEdits;
-  // Forward-compatible reserved v1 namespaces (ignored in #378, implemented in #284/#285/#289/#290).
+  annotations?: OswfManifestAnnotation[];
+  // Forward-compatible reserved v1 namespaces (ignored in #378, implemented in #284/#285/#290).
   workspace?: unknown;
   reference?: unknown;
-  annotations?: unknown;
   math?: unknown;
 }
 
@@ -698,6 +709,181 @@ function validateUserEdits(raw: unknown): CaptureUserEdits | undefined {
   };
 }
 
+function validateAnnotations(
+  raw: unknown,
+  sampleCount: number,
+  channels: readonly OswfManifestChannel[],
+): OswfManifestAnnotation[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.annotations must be an array when present.",
+    );
+  }
+  if (raw.length > BOOKMARKS_MAX_COUNT) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `manifest.annotations count (${raw.length}) exceeds cap of ${BOOKMARKS_MAX_COUNT}.`,
+      JSON.stringify({ count: raw.length, max: BOOKMARKS_MAX_COUNT }),
+    );
+  }
+
+  const channelLookup = new Map<string, string>();
+  for (const ch of channels) {
+    channelLookup.set(ch.id, ch.name);
+    channelLookup.set(ch.name, ch.name);
+  }
+
+  const seenIds = new Set<string>();
+  const validated: OswfManifestAnnotation[] = [];
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!isPlainObject(item)) {
+      throw new OswfError(
+        "oswf_invalid_manifest",
+        `manifest.annotations[${i}] must be an object.`,
+      );
+    }
+    if (typeof item.id !== "string" || item.id.trim() === "") {
+      throw new OswfError(
+        "oswf_invalid_manifest",
+        `manifest.annotations[${i}].id must be a non-empty string.`,
+      );
+    }
+    if (seenIds.has(item.id)) {
+      throw new OswfError(
+        "oswf_invalid_manifest",
+        `Duplicate annotation id "${item.id}" in manifest.annotations.`,
+        JSON.stringify({ id: item.id }),
+      );
+    }
+    seenIds.add(item.id);
+
+    if (
+      typeof item.sampleIndex !== "number" ||
+      !Number.isInteger(item.sampleIndex) ||
+      item.sampleIndex < 0 ||
+      item.sampleIndex >= sampleCount
+    ) {
+      throw new OswfError(
+        "oswf_invalid_manifest",
+        `manifest.annotations[${i}].sampleIndex (${String(item.sampleIndex)}) must be an integer in [0, ${Math.max(0, sampleCount - 1)}].`,
+        JSON.stringify({
+          index: i,
+          sampleIndex: item.sampleIndex,
+          sampleCount,
+        }),
+      );
+    }
+
+    let time: number | undefined;
+    if (item.time !== undefined) {
+      time = assertFiniteNumber(item.time, `annotations[${i}].time`);
+    }
+
+    let label: string | undefined;
+    if (item.label !== undefined && item.label !== null) {
+      if (typeof item.label !== "string") {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].label must be a string.`,
+        );
+      }
+      if (item.label.length > BOOKMARK_LABEL_MAX_LENGTH) {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].label exceeds ${BOOKMARK_LABEL_MAX_LENGTH} characters.`,
+          JSON.stringify({
+            index: i,
+            length: item.label.length,
+            maxLength: BOOKMARK_LABEL_MAX_LENGTH,
+          }),
+        );
+      }
+      const trimmed = item.label.trim();
+      if (trimmed.length > 0) {
+        label = trimmed;
+      }
+    }
+
+    let note: string | undefined;
+    if (item.note !== undefined && item.note !== null) {
+      if (typeof item.note !== "string") {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].note must be a string.`,
+        );
+      }
+      if (item.note.length > BOOKMARK_NOTE_MAX_LENGTH) {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].note exceeds ${BOOKMARK_NOTE_MAX_LENGTH} characters.`,
+          JSON.stringify({
+            index: i,
+            length: item.note.length,
+            maxLength: BOOKMARK_NOTE_MAX_LENGTH,
+          }),
+        );
+      }
+      if (item.note.trim().length > 0) {
+        note = item.note;
+      }
+    }
+
+    let channelId: string | undefined;
+    if (item.channelId !== undefined && item.channelId !== null) {
+      if (typeof item.channelId !== "string") {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].channelId must be a string.`,
+        );
+      }
+      const trimmedChannel = item.channelId.trim();
+      if (trimmedChannel.length > 0) {
+        // Unknown channelId falls back gracefully to All (omitted).
+        channelId = channelLookup.get(trimmedChannel);
+      }
+    }
+
+    let createdAt: string | undefined;
+    if (item.createdAt !== undefined && item.createdAt !== null) {
+      if (typeof item.createdAt !== "string") {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].createdAt must be a string.`,
+        );
+      }
+      createdAt = item.createdAt;
+    }
+
+    let updatedAt: string | undefined;
+    if (item.updatedAt !== undefined && item.updatedAt !== null) {
+      if (typeof item.updatedAt !== "string") {
+        throw new OswfError(
+          "oswf_invalid_manifest",
+          `manifest.annotations[${i}].updatedAt must be a string.`,
+        );
+      }
+      updatedAt = item.updatedAt;
+    }
+
+    validated.push({
+      id: item.id,
+      sampleIndex: item.sampleIndex,
+      ...(time !== undefined ? { time } : {}),
+      ...(label !== undefined ? { label } : {}),
+      ...(note !== undefined ? { note } : {}),
+      ...(channelId !== undefined ? { channelId } : {}),
+      ...(createdAt !== undefined ? { createdAt } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    });
+  }
+
+  return validated;
+}
+
 /** Validates an untrusted JSON object against the `.oswf` v1 schema. */
 export function validateManifest(raw: unknown): OswfManifestV1 {
   if (!isPlainObject(raw)) {
@@ -787,6 +973,11 @@ export function validateManifest(raw: unknown): OswfManifestV1 {
 
   const provenance = validateProvenance(raw.provenance);
   const userEdits = validateUserEdits(raw.userEdits);
+  const annotations = validateAnnotations(
+    raw.annotations,
+    timeAxis.sampleCount,
+    channels,
+  );
 
   let generator: OswfManifestV1["generator"];
   if (isPlainObject(raw.generator) && typeof raw.generator.name === "string") {
@@ -815,9 +1006,9 @@ export function validateManifest(raw: unknown): OswfManifestV1 {
     ...(derivedChannels !== undefined ? { derivedChannels } : {}),
     ...(provenance !== undefined ? { provenance } : {}),
     ...(userEdits !== undefined ? { userEdits } : {}),
+    ...(annotations !== undefined ? { annotations } : {}),
     ...(raw.workspace !== undefined ? { workspace: raw.workspace } : {}),
     ...(raw.reference !== undefined ? { reference: raw.reference } : {}),
-    ...(raw.annotations !== undefined ? { annotations: raw.annotations } : {}),
     ...(raw.math !== undefined ? { math: raw.math } : {}),
   };
 }

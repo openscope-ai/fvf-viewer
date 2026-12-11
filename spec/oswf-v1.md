@@ -1,6 +1,6 @@
-# Open-Scope Waveform Format (`.oswf`) Specification — Version 1.0
+# Open-Scope Waveform Format (`.oswf`) Specification — Version 1.1
 
-**Status:** Published (`schemaVersion: "1.0.0"`)  
+**Status:** Published (`schemaVersion: "1.0.0"` base / `"1.1.0"` with `annotations`)  
 **Format Identifier:** `oswf`  
 **Recommended Extension:** `.oswf` (signature-detected as ZIP; extension is advisory only)  
 **Processing Model:** 100% client-side / local (never requires server upload)
@@ -148,7 +148,7 @@ All multi-byte numeric binary streams use **little-endian byte order**.
 | Field             | Required            | Type                                 | Description                                                                                                |
 | ----------------- | ------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | `format`          | Yes                 | `"oswf"`                             | Constant magic identifier.                                                                                 |
-| `schemaVersion`   | Yes                 | SemVer `MAJOR.MINOR.PATCH`           | Currently `"1.0.0"`. See Section 5 for compatibility rules.                                                |
+| `schemaVersion`   | Yes                 | SemVer `MAJOR.MINOR.PATCH`           | `"1.0.0"` for core captures, `"1.1.0"` when `annotations` is written. See Section 5.                       |
 | `createdAt`       | No                  | ISO-8601 string                      | Archive creation timestamp.                                                                                |
 | `generator`       | No                  | `{ name: string, version?: string }` | Tool that wrote the archive.                                                                               |
 | `capture`         | Yes                 | Object                               | Capture-wide timing and optional oscilloscope hints.                                                       |
@@ -156,9 +156,9 @@ All multi-byte numeric binary streams use **little-endian byte order**.
 | `derivedChannels` | No                  | Array                                | Embedded math/derived channels carried from source formats (e.g., `.fvf`).                                 |
 | `provenance`      | No                  | Object                               | Source format, vendor/instrument identity, flavor, original filename, and import warnings.                 |
 | `userEdits`       | No                  | Object                               | Reversible display annotations/corrections (`channelNames`, `channelInvert`) that MUST NOT mutate `*.f32`. |
+| `annotations`     | No                  | Array (0..100)                       | Sample-pinned user bookmarks and free-text annotations (#289, added in `1.1.0`).                           |
 | `workspace`       | Reserved (optional) | Object                               | Reserved in v1 for viewport, Stack/Overlay, cursor, and display-transform restoration (#290).              |
 | `reference`       | Reserved (optional) | Object                               | Reserved in v1 for bundled File 2 comparison captures and Time Slip `Δt` (#290).                           |
-| `annotations`     | Reserved (optional) | Array/Object                         | Reserved in v1 for user waveform annotations (#289).                                                       |
 | `math`            | Reserved (optional) | Array/Object                         | Reserved in v1 for non-destructive math channel expressions (#284, #285).                                  |
 
 ### 4.2 `capture.timeAxis` Variants
@@ -197,6 +197,20 @@ All multi-byte numeric binary streams use **little-endian byte order**.
 - `channelNames`: `Record<string, string>` keyed by channel ID (`"A"`, `"CH1"`, ...). Trimmed display overrides stored non-destructively outside sample bytes.
 - `channelInvert`: `Record<string, boolean>` keyed by channel ID (`true` enables reversible `Invert ±` polarity correction on reload without altering `*.f32`).
 
+### 4.5 `annotations[]` Sample-Pinned Bookmarks (`schemaVersion: "1.1.0"`)
+
+Optional array of at most **100** sample-pinned bookmarks attached to the Primary Capture time axis. Writers emit `schemaVersion: "1.1.0"` when `annotations` is written, and `"1.0.0"` when omitted.
+
+Each entry in `annotations[]` is a JSON object with:
+
+- `id` _(required, non-empty string, unique within `annotations`)_: Stable bookmark identifier.
+- `sampleIndex` _(required integer in `[0, capture.timeAxis.sampleCount - 1]`)_: Primary Capture sample index anchor.
+- `time` _(optional finite number on third-party input; always emitted by writers)_: Derived trigger-relative timestamp in seconds for third-party tool readability. When omitted, decoders derive it from `sampleIndex`.
+- `label` _(optional string, max 64 chars)_: Short canvas-flag title (blank/omitted renders as `#1`, `#2`, ...).
+- `note` _(optional string, max 2,000 chars)_: Free-text multi-line annotation.
+- `channelId` _(optional string)_: Primary channel ID (`"A"`, `"CH1"`, ...). Omitted means `All` (whole-capture event). If an imported `channelId` does not match any channel in `manifest.channels`, readers MUST fall back gracefully to `All` (omitted `channelId`) instead of rejecting the archive.
+- `createdAt` / `updatedAt` _(optional ISO-8601 strings)_: Creation and modification timestamps.
+
 ---
 
 ## 5. Versioning and Compatibility Rules
@@ -205,8 +219,8 @@ All multi-byte numeric binary streams use **little-endian byte order**.
 
 - **Unsupported major versions (`MAJOR !== 1`)**: Readers MUST fail cleanly with a typed `oswf_unsupported_version` error.
 - **Minor & patch bumps within v1 (`1.x.y`)**:
-  - Writers targeting core v1 features emit `"1.0.0"`.
-  - Readers supporting `1.0.0` MUST accept any `1.x.y` archive and **ignore unknown optional object properties** on `manifest`, `capture`, `channels[]`, `provenance`, `userEdits`, and reserved sections (`workspace`, `reference`, `annotations`, `math`).
+  - Writers targeting core v1 features emit `"1.0.0"` when `annotations` is omitted and `"1.1.0"` when `annotations` is written (100% forward-compatible with `1.0.0` readers).
+  - Readers supporting `1.x` MUST accept any `1.x.y` archive and **ignore unknown optional object properties** on `manifest`, `capture`, `channels[]`, `provenance`, `userEdits`, `annotations[]`, and reserved sections (`workspace`, `reference`, `math`).
   - Required v1 fields (`format`, `schemaVersion`, `capture.timeAxis`, `channels[]` with valid streams) MUST still be present and valid.
 
 ---
@@ -224,6 +238,7 @@ Readers MUST treat all input `.oswf` bytes as untrusted:
 | Max `manifest.json` uncompressed size                                                                   | `2 MiB` (`2,097,152` B)                                                                                                                                                                     | `oswf_security_violation` |
 | Max channels (`channels.length + derivedChannels.length`)                                               | `64`                                                                                                                                                                                        | `oswf_security_violation` |
 | Max samples per channel / time axis                                                                     | `10,000,000`                                                                                                                                                                                | `oswf_security_violation` |
+| Max annotations per capture (`annotations.length`)                                                      | `100` (`label <= 64` chars, `note <= 2,000` chars, integer `sampleIndex` in `[0, sampleCount - 1]`, unique `id`)                                                                            | `oswf_invalid_manifest`   |
 | Path traversal / absolute path / backslash / duplicate / symlink / ZIP64 / encrypted entry              | Forbidden                                                                                                                                                                                   | `oswf_security_violation` |
 | Streaming inflate overrun                                                                               | Abort immediately when uncompressed output exceeds declared/capped size (without using a naive compression-ratio threshold, since valid flatline/DC signals legitimately compress > 1000:1) | `oswf_security_violation` |
 | Truncated / corrupt ZIP / CRC-32 mismatch / bad central directory                                       | Rejected                                                                                                                                                                                    | `oswf_invalid_archive`    |

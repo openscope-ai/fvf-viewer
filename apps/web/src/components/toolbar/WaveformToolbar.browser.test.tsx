@@ -565,7 +565,7 @@ describe("WaveformToolbar (browser)", () => {
     expect(window.getComputedStyle(actionsGroup).justifyContent).toBe("center");
 
     const actionItems = Array.from(actionsGroup.children) as HTMLElement[];
-    expect(actionItems.length).toBe(6);
+    expect(actionItems.length).toBe(7);
 
     const channelsGroup = hostElement.querySelector(
       ".waveform-toolbar-channels",
@@ -677,6 +677,9 @@ describe("WaveformToolbar (browser)", () => {
       const measBtn = hostElement.querySelector(
         "[data-testid='measurements-toggle-button']",
       ) as HTMLButtonElement;
+      const bookmarksBtn = hostElement.querySelector(
+        "[data-testid='bookmarks-toggle-button']",
+      ) as HTMLButtonElement;
       const csvBtn = hostElement.querySelector(
         "[data-testid='csv-export-button']",
       ) as HTMLButtonElement;
@@ -689,6 +692,7 @@ describe("WaveformToolbar (browser)", () => {
         resetBtn,
         themeBtn,
         measBtn,
+        bookmarksBtn,
         csvBtn,
         pngBtn,
       ]) {

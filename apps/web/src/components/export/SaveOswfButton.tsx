@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useRef, useState } from "react";
+import { useBookmarksStore } from "../../state/bookmarksStore";
 import { useCaptureStore } from "../../state/captureStore";
 import { useChannelDisplayStore } from "../../state/channelDisplayStore";
 import { useChannelNamesStore } from "../../state/channelNamesStore";
@@ -25,6 +26,7 @@ export default function SaveOswfButton() {
   const customNames = useChannelNamesStore((state) => state.names);
   const displayConfigs = useChannelDisplayStore((state) => state.keyConfigs);
   const customFileName = useOswfExportStore((state) => state.customFileName);
+  const bookmarks = useBookmarksStore((state) => state.bookmarks);
   const openKey = useBadgePopoverStore((state) => state.openKey);
   const setOpen = useBadgePopoverStore((state) => state.setOpen);
   const popoverOpen = openKey === OSWF_EXPORT_POPOVER_KEY;
@@ -57,6 +59,7 @@ export default function SaveOswfButton() {
 
       const buffer = await encodeCaptureToOswf(capture, userEdits, {
         originalFileName: fileName ?? undefined,
+        annotations: bookmarks,
       });
       const blob = new Blob([buffer], { type: "application/zip" });
       const url = URL.createObjectURL(blob);
@@ -75,7 +78,15 @@ export default function SaveOswfButton() {
     } finally {
       setSaving(false);
     }
-  }, [capture, saving, customNames, displayConfigs, fileName, customFileName]);
+  }, [
+    capture,
+    saving,
+    customNames,
+    displayConfigs,
+    fileName,
+    customFileName,
+    bookmarks,
+  ]);
 
   const disabled = !capture || parseState === "parsing" || saving;
 

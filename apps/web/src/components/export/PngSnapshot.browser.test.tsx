@@ -106,6 +106,7 @@ describe("PNG snapshot export (browser, issue #18)", () => {
     usePngExportStore.getState().setReadoutCard("full");
     usePngExportStore.getState().setCursors(true);
     usePngExportStore.getState().setGrid(true);
+    usePngExportStore.getState().setBookmarks(true);
     usePngExportStore.getState().setFileName("");
 
     hostElement = document.createElement("div");

@@ -127,6 +127,21 @@ export interface CaptureUserEdits {
   channelInvert?: Record<string, boolean>;
 }
 
+/**
+ * Sample-pinned waveform bookmark & free-text annotation (issue #289).
+ * Anchored to a Primary Capture sample index with derived trigger-relative time.
+ */
+export interface CaptureBookmark {
+  id: string;
+  sampleIndex: number;
+  time: number;
+  label?: string;
+  note?: string;
+  channelId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 /** One waveform series as delivered to the main thread. */
 export interface WaveformChannel {
   /** Stable normalized identifier (defaults to `name` when omitted in hand-built fixtures). */
@@ -237,6 +252,8 @@ export interface ParsedCapture {
   metadata: CaptureMetadata;
   /** Reversible UI edits restored when opening an `.oswf` archive. */
   userEdits?: CaptureUserEdits;
+  /** Sample-pinned user annotations restored when opening an `.oswf` archive. */
+  annotations?: CaptureBookmark[];
 }
 
 /** Typed parse/archive failure payload. */

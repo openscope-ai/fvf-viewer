@@ -13,6 +13,7 @@ import type uPlot from "uplot";
 import type { ParsedCapture } from "../../types/capture";
 import type { PngExportSettings } from "../../state/pngExportStore";
 import { getChannelCatalog } from "../../capture/channelCatalog";
+import { useBookmarksStore } from "../../state/bookmarksStore";
 import { useChannelDisplayStore } from "../../state/channelDisplayStore";
 import { useChannelNamesStore } from "../../state/channelNamesStore";
 import { useCursorDisplayStore } from "../../state/cursorDisplayStore";
@@ -68,6 +69,7 @@ export function buildPrintRenderContext(
   const displayState = useChannelDisplayStore.getState();
   const laneWeights = useLaneLayoutStore.getState().weights;
   const customColors = usePaletteStore.getState().customColors;
+  const bookmarks = useBookmarksStore.getState().bookmarks;
   const t2 =
     refState.capture && refState.lanes
       ? {
@@ -84,6 +86,7 @@ export function buildPrintRenderContext(
     laneWeights,
     displayConfigs: displayState.keyConfigs,
     refLanes,
+    bookmarks,
     t2,
   };
 }
@@ -203,10 +206,13 @@ export function createSnapshotExporter(
       readoutCard = null;
     }
 
+    const bookmarksState = useBookmarksStore.getState();
     const screenPath =
       renderTheme === "dark" &&
       settings.background === "opaque" &&
-      settings.grid;
+      settings.grid &&
+      (settings.bookmarks || bookmarksState.bookmarks.length === 0) &&
+      bookmarksState.highlightedBookmarkId === null;
     if (screenPath) {
       const composite = composeSnapshotCanvas(live, liveCapture, overlay, {
         ...cursorSnapshot,
@@ -238,6 +244,7 @@ export function createSnapshotExporter(
         palette: renderTheme,
         transparent: settings.background === "transparent",
         omitGrid: !settings.grid,
+        omitBookmarks: !settings.bookmarks,
         renderContext,
       },
     );

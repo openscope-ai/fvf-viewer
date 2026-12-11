@@ -14,7 +14,8 @@
 
 import uPlot from "uplot";
 import type { AlignedData, Options } from "uplot";
-import type { ParsedCapture } from "../../types/capture";
+import type { CaptureBookmark, ParsedCapture } from "../../types/capture";
+import { resolveBookmarkTime } from "../../capture/bookmarks";
 import type { ChannelTag } from "../../state/viewportStore";
 import { useViewportStore } from "../../state/viewportStore";
 import {
@@ -68,6 +69,11 @@ import { createTimeAxisAdapter } from "./timeAxis";
 import { slippedRefDisplayLane } from "./timeSlip";
 import { createYAxisAdapter, type YAxisAdapter } from "./yAxis";
 import { BOX_ZOOM_MIN_DRAG_PX, boxZoomPlugin } from "./plugins/boxZoomPlugin";
+import {
+  bookmarkPlugin,
+  type BookmarkContextMenuEvent,
+  type BookmarkHoverEvent,
+} from "./plugins/bookmarkPlugin";
 import { groundMarkerPlugin } from "./plugins/groundMarkerPlugin";
 import { laneResizePlugin } from "./plugins/laneResizePlugin";
 import { panZoomPlugin } from "./plugins/panZoomPlugin";
@@ -505,8 +511,17 @@ function nearestVisibleSeries(
 // ViewportController (pure TypeScript uPlot lifecycle & transition owner)
 // ---------------------------------------------------------------------------
 
+export type { BookmarkContextMenuEvent, BookmarkHoverEvent };
+
 export interface ViewportControllerCallbacks {
   onUPlotInit?: (uplot: uPlot) => void;
+  onBookmarkContextMenu?: (event: BookmarkContextMenuEvent) => void;
+  onBookmarkFlagClick?: (
+    bookmark: CaptureBookmark,
+    clientX: number,
+    clientY: number,
+  ) => void;
+  onBookmarkHoverChange?: (hover: BookmarkHoverEvent | null) => void;
 }
 
 interface PreservedView {
@@ -546,6 +561,7 @@ export class ViewportController {
   private styledTheme: string | null = null;
   private styledConfigs: Record<string, unknown> | null = null;
   private labelSignature: string | null = null;
+  private lastHoverPlotPoint: { xCss: number; yCss: number } | null = null;
 
   private domCleanup: (() => void) | null = null;
 
@@ -778,6 +794,23 @@ export class ViewportController {
         sync: { key: "scope" },
       },
       plugins: [
+        bookmarkPlugin({
+          getCapture: () => this.capture,
+          getRenderState: (cap) =>
+            getLiveRenderState(cap, {
+              referenceLaneCount:
+                useReferenceStore.getState().lanes?.length ?? 0,
+            }),
+          onContextMenu: (event) =>
+            this.callbacks.onBookmarkContextMenu?.(event),
+          onFlagClick: (bookmark, clientX, clientY) =>
+            this.callbacks.onBookmarkFlagClick?.(bookmark, clientX, clientY),
+          onHoverChange: (hover) =>
+            this.callbacks.onBookmarkHoverChange?.(hover),
+          onHoverPointChange: (pt) => {
+            this.lastHoverPlotPoint = pt;
+          },
+        }),
         boxZoomPlugin({
           getCapture: () => this.capture,
           onLaneZoom: (scaleKey, baseBounds) => {
@@ -1236,6 +1269,133 @@ export class ViewportController {
     useZoomHistoryStore.getState().setIsNavigating(false);
   }
 
+  /** Requests a lightweight canvas redraw without altering scales. */
+  redraw(): void {
+    const instance = this.instance;
+    if (!instance || instance.status !== 1 || instance.scales.x?.min == null) {
+      return;
+    }
+    // Keep recalcAxes=true so any pending convergeSize() from initial/resize commit is never clobbered.
+    instance.redraw(false, true);
+  }
+
+  /**
+   * Centers the viewport on a bookmark's sample timestamp while preserving the
+   * current zoom span (clamped to capture bounds, pushing to zoom history),
+   * or keeps full-capture zoom unchanged if already zoomed out (issue #289).
+   */
+  jumpToBookmark(sampleIndex: number): void {
+    const instance = this.instance;
+    const capture = this.capture;
+    if (!instance || !capture || capture.timestamps.length === 0) return;
+
+    const clampedIdx = Math.max(
+      0,
+      Math.min(Math.round(sampleIndex), capture.timestamps.length - 1),
+    );
+    const targetTime = resolveBookmarkTime(capture.timestamps, clampedIdx);
+    const capMin = Number(capture.timestamps[0]!);
+    const capMax = Number(capture.timestamps[capture.timestamps.length - 1]!);
+    const curMin = instance.scales.x?.min;
+    const curMax = instance.scales.x?.max;
+
+    if (curMin != null && curMax != null && capMax > capMin) {
+      const fullSpan = capMax - capMin;
+      const curSpan = curMax - curMin;
+      if (curSpan > 0 && curSpan < fullSpan * (1 - 1e-6)) {
+        const preJump = createViewportSnapshot(instance, this.preStack);
+        if (preJump) {
+          useZoomHistoryStore.getState().push(preJump);
+        }
+        let nextMin = targetTime - curSpan / 2;
+        let nextMax = targetTime + curSpan / 2;
+        if (nextMin < capMin) {
+          nextMin = capMin;
+          nextMax = Math.min(capMax, capMin + curSpan);
+        }
+        if (nextMax > capMax) {
+          nextMax = capMax;
+          nextMin = Math.max(capMin, capMax - curSpan);
+        }
+        instance.batch(() => {
+          instance.setScale("x", { min: nextMin, max: nextMax });
+        });
+        const postJump = createViewportSnapshot(instance, this.preStack);
+        if (postJump) {
+          useZoomHistoryStore.getState().push(postJump);
+        }
+        return;
+      }
+    }
+    instance.redraw(false, false);
+  }
+
+  /** Resolves screen anchor coordinates for a sample index on the live plot. */
+  getScreenAnchorForSample(
+    sampleIndex: number,
+  ): { x: number; y: number } | null {
+    const instance = this.instance;
+    const capture = this.capture;
+    if (!instance || !capture || capture.timestamps.length === 0) return null;
+    const overRect = instance.over.getBoundingClientRect();
+    if (overRect.width <= 0 || overRect.height <= 0) return null;
+    const time = resolveBookmarkTime(capture.timestamps, sampleIndex);
+    const xCss = instance.valToPos(time, "x");
+    const clampedX = Math.max(12, Math.min(xCss, overRect.width - 12));
+    return {
+      x: overRect.left + clampedX,
+      y: overRect.top + 32,
+    };
+  }
+
+  /**
+   * Resolves target sample and screen anchor for `B` shortcut or panel `+ Add`:
+   * prefers hovered canvas X when `allowHover` is true, else viewport center.
+   */
+  resolvePlotSampleTarget(options?: { allowHover?: boolean }): {
+    sampleIndex: number;
+    time: number;
+    anchorX: number;
+    anchorY: number;
+  } | null {
+    const instance = this.instance;
+    const capture = this.capture;
+    if (!instance || !capture || capture.timestamps.length === 0) return null;
+    const overRect = instance.over.getBoundingClientRect();
+    const hover = options?.allowHover ? this.lastHoverPlotPoint : null;
+    if (hover && overRect.width > 0) {
+      const timeVal = instance.posToVal(hover.xCss, "x");
+      const sampleIndex = findNearestSampleIndex(capture.timestamps, timeVal);
+      return {
+        sampleIndex,
+        time: resolveBookmarkTime(capture.timestamps, sampleIndex),
+        anchorX: overRect.left + hover.xCss,
+        anchorY:
+          overRect.top +
+          Math.max(24, Math.min(hover.yCss, overRect.height - 24)),
+      };
+    }
+    const xMin = instance.scales.x?.min ?? Number(capture.timestamps[0]!);
+    const xMax =
+      instance.scales.x?.max ??
+      Number(capture.timestamps[capture.timestamps.length - 1]!);
+    const centerTime = (xMin + xMax) / 2;
+    const sampleIndex = findNearestSampleIndex(capture.timestamps, centerTime);
+    const centerAnchor =
+      overRect.width > 0 && overRect.height > 0
+        ? {
+            x: overRect.left + overRect.width / 2,
+            y: overRect.top + 36,
+          }
+        : { x: 400, y: 200 };
+    return {
+      sampleIndex,
+      time: resolveBookmarkTime(capture.timestamps, sampleIndex),
+      anchorX: centerAnchor.x,
+      anchorY: centerAnchor.y,
+    };
+  }
+
   /** Permanently destroys the controller and cleans up DOM listeners and uPlot instance. */
   destroy(): void {
     this.teardownInstance(null);
@@ -1420,6 +1580,7 @@ export class ViewportController {
       instance.destroy();
       this.instance = null;
     }
+    this.lastHoverPlotPoint = null;
     delete this.host.__uplot;
     delete this.host.__preStack;
   }

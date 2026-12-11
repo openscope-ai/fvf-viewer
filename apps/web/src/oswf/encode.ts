@@ -11,7 +11,15 @@ import {
   inferOverloadFlags,
   inferUniformTimeAxis,
 } from "../capture/fvfNormalizer";
+import {
+  BOOKMARKS_MAX_COUNT,
+  resolveBookmarkTime,
+  sanitizeBookmarkLabel,
+  sanitizeBookmarkNote,
+  sortBookmarks,
+} from "../capture/bookmarks";
 import type {
+  CaptureBookmark,
   CaptureUserEdits,
   ChannelInfo,
   ParsedCapture,
@@ -19,6 +27,7 @@ import type {
 import {
   OSWF_FORMAT,
   OSWF_SCHEMA_VERSION,
+  OSWF_SCHEMA_VERSION_ANNOTATIONS,
   type OswfManifestChannel,
   type OswfManifestDerivedChannel,
   type OswfManifestProvenance,
@@ -31,6 +40,7 @@ export interface EncodeOswfOptions {
   generatorVersion?: string;
   originalFileName?: string;
   compression?: "store" | "deflate";
+  annotations?: readonly CaptureBookmark[];
 }
 
 function encodeFloat32Le(values: Float32Array): Uint8Array {
@@ -79,6 +89,51 @@ function sanitizeUserEdits(
     ...(hasNames ? { channelNames } : {}),
     ...(hasInvert ? { channelInvert } : {}),
   };
+}
+
+function sanitizeManifestAnnotations(
+  raw: readonly CaptureBookmark[] | undefined,
+  capture: ParsedCapture,
+): CaptureBookmark[] | undefined {
+  if (!raw || raw.length === 0 || capture.timestamps.length === 0) {
+    return undefined;
+  }
+  const channelLookup = new Map<string, string>();
+  for (const ch of capture.channels) {
+    channelLookup.set(ch.name, ch.name);
+    if (ch.id) {
+      channelLookup.set(ch.id, ch.name);
+    }
+  }
+  const seenIds = new Set<string>();
+  const out: CaptureBookmark[] = [];
+  for (const item of raw) {
+    if (out.length >= BOOKMARKS_MAX_COUNT) break;
+    if (!item.id || seenIds.has(item.id)) continue;
+    if (
+      !Number.isInteger(item.sampleIndex) ||
+      item.sampleIndex < 0 ||
+      item.sampleIndex >= capture.timestamps.length
+    ) {
+      continue;
+    }
+    seenIds.add(item.id);
+    const label = sanitizeBookmarkLabel(item.label);
+    const note = sanitizeBookmarkNote(item.note);
+    const trimmedCh = item.channelId?.trim();
+    const channelId = trimmedCh ? channelLookup.get(trimmedCh) : undefined;
+    out.push({
+      id: item.id,
+      sampleIndex: item.sampleIndex,
+      time: resolveBookmarkTime(capture.timestamps, item.sampleIndex),
+      ...(label !== undefined ? { label } : {}),
+      ...(note !== undefined ? { note } : {}),
+      ...(channelId !== undefined ? { channelId } : {}),
+      ...(item.createdAt !== undefined ? { createdAt: item.createdAt } : {}),
+      ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
+    });
+  }
+  return out.length > 0 ? sortBookmarks(out) : undefined;
 }
 
 function findChannelInfo(
@@ -306,10 +361,20 @@ export async function encodeOswf(
   };
 
   const mergedEdits = sanitizeUserEdits(userEdits ?? capture.userEdits);
+  const manifestAnnotations = sanitizeManifestAnnotations(
+    options?.annotations !== undefined
+      ? options.annotations
+      : capture.annotations,
+    capture,
+  );
+  const hasAnnotations =
+    manifestAnnotations !== undefined && manifestAnnotations.length > 0;
 
   const manifest: OswfManifestV1 = {
     format: OSWF_FORMAT,
-    schemaVersion: OSWF_SCHEMA_VERSION,
+    schemaVersion: hasAnnotations
+      ? OSWF_SCHEMA_VERSION_ANNOTATIONS
+      : OSWF_SCHEMA_VERSION,
     createdAt: new Date().toISOString(),
     generator: {
       name: "fvf-viewer",
@@ -340,6 +405,7 @@ export async function encodeOswf(
     ...(manifestDerived.length > 0 ? { derivedChannels: manifestDerived } : {}),
     provenance,
     ...(mergedEdits ? { userEdits: mergedEdits } : {}),
+    ...(hasAnnotations ? { annotations: manifestAnnotations } : {}),
   };
 
   const manifestBytes = new TextEncoder().encode(

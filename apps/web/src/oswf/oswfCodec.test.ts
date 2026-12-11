@@ -284,7 +284,15 @@ describe(".oswf v1 codec conformance", () => {
       ],
       workspace: { viewport: { xMin: 0, xMax: 1 } },
       reference: { timeSlipSamples: 5 },
-      annotations: [{ id: "a1", text: "spike" }],
+      annotations: [
+        {
+          id: "a1",
+          sampleIndex: 1,
+          time: 1000.0000002,
+          label: "spike",
+          futureAnnotationField: true,
+        },
+      ],
       math: [{ id: "m1", expr: "V_BUS * 2" }],
     };
 
@@ -306,6 +314,14 @@ describe(".oswf v1 codec conformance", () => {
     expect(decoded.metadata.scopeHints).toBeUndefined();
     expect(decoded.metadata.channels[0]?.windowMin).toBeUndefined();
     expect(decoded.metadata.channels[0]?.windowMax).toBeUndefined();
+    expect(decoded.annotations).toEqual([
+      {
+        id: "a1",
+        sampleIndex: 1,
+        time: 1000.0000002,
+        label: "spike",
+      },
+    ]);
   });
 
   it("rejects unsupported major schemaVersion, malformed manifests, non-monotonic time axes, invalid overloads, and channel cap violations", async () => {
@@ -433,5 +449,204 @@ describe(".oswf v1 codec conformance", () => {
     await expect(decodeOswf(capArchive)).rejects.toMatchObject({
       code: "oswf_security_violation",
     });
+  });
+
+  it("encodes manifest.annotations with schemaVersion 1.1.0 when non-empty and 1.0.0 when empty", async () => {
+    const capture: ParsedCapture = {
+      timestamps: new Float32Array([0, 0.001, 0.002, 0.003]),
+      channels: [
+        {
+          id: "A",
+          name: "A",
+          label: "Input A",
+          derived: false,
+          kind: "analog",
+          data: new Float32Array([0, 1, 2, 3]),
+        },
+        {
+          id: "B",
+          name: "B",
+          label: "Input B",
+          derived: false,
+          kind: "analog",
+          data: new Float32Array([3, 2, 1, 0]),
+        },
+      ],
+      derivedChannels: [],
+      warnings: [],
+      metadata: {
+        samples: 4,
+        deltaT: 0.001,
+        channels: [
+          {
+            name: "A",
+            label: "Input A",
+            derived: false,
+            samples: 4,
+            deltaT: 0.001,
+            unit: "V",
+          },
+          {
+            name: "B",
+            label: "Input B",
+            derived: false,
+            samples: 4,
+            deltaT: 0.001,
+            unit: "V",
+          },
+        ],
+      },
+    };
+
+    const emptyBuf = await encodeOswf(capture);
+    const emptyFiles = await readZip(emptyBuf);
+    const emptyManifest = JSON.parse(
+      new TextDecoder().decode(emptyFiles.get("manifest.json")!),
+    );
+    expect(emptyManifest.schemaVersion).toBe("1.0.0");
+    expect(emptyManifest.annotations).toBeUndefined();
+
+    const emptyDecoded = await decodeOswf(emptyBuf);
+    expect(emptyDecoded.annotations).toBeUndefined();
+
+    const annotatedBuf = await encodeOswf(capture, undefined, {
+      annotations: [
+        {
+          id: "bm-2",
+          sampleIndex: 2,
+          time: 0.002,
+          label: "Ring peak",
+          note: "Line 1\nLine 2",
+          channelId: "B",
+          createdAt: "2026-12-11T10:00:00.000Z",
+          updatedAt: "2026-12-11T10:05:00.000Z",
+        },
+        {
+          id: "bm-1",
+          sampleIndex: 1,
+          time: 0.001,
+        },
+      ],
+    });
+
+    const annotatedFiles = await readZip(annotatedBuf);
+    const annotatedManifest = JSON.parse(
+      new TextDecoder().decode(annotatedFiles.get("manifest.json")!),
+    );
+    expect(annotatedManifest.schemaVersion).toBe("1.1.0");
+    expect(annotatedManifest.annotations).toHaveLength(2);
+
+    const decoded = await decodeOswf(annotatedBuf);
+    expect(decoded.annotations).toHaveLength(2);
+    expect(decoded.annotations?.[0]).toMatchObject({
+      id: "bm-1",
+      sampleIndex: 1,
+    });
+    expect(decoded.annotations?.[1]).toMatchObject({
+      id: "bm-2",
+      sampleIndex: 2,
+      label: "Ring peak",
+      note: "Line 1\nLine 2",
+      channelId: "B",
+    });
+
+    // Explicitly passing empty annotations[] must override stale capture.annotations
+    // and downgrade schemaVersion back to 1.0.0 without resurrecting deleted entries.
+    const clearedBuf = await encodeOswf(decoded, undefined, {
+      annotations: [],
+    });
+    const clearedFiles = await readZip(clearedBuf);
+    const clearedManifest = JSON.parse(
+      new TextDecoder().decode(clearedFiles.get("manifest.json")!),
+    );
+    expect(clearedManifest.schemaVersion).toBe("1.0.0");
+    expect(clearedManifest.annotations).toBeUndefined();
+    const clearedDecoded = await decodeOswf(clearedBuf);
+    expect(clearedDecoded.annotations).toBeUndefined();
+  });
+
+  it("falls back unknown annotation channelId to All and rejects invalid/out-of-range manifest.annotations with oswf_invalid_manifest", async () => {
+    const chBytes = new Uint8Array(16); // 4 f32s
+    const baseManifest = {
+      format: "oswf",
+      schemaVersion: "1.1.0",
+      capture: {
+        timeAxis: {
+          kind: "uniform",
+          t0: 0,
+          dt: 1e-3,
+          sampleCount: 4,
+          unit: "s",
+        },
+      },
+      channels: [
+        {
+          id: "A",
+          name: "A",
+          kind: "analog",
+          sampleCount: 4,
+          dataStream: "data/ch-0.f32",
+          encoding: "f32le",
+        },
+      ],
+    };
+
+    // Unknown channelId falls back gracefully to All (omitted channelId)
+    const unknownChBuf = await createZip([
+      {
+        name: "manifest.json",
+        data: enc.encode(
+          JSON.stringify({
+            ...baseManifest,
+            annotations: [
+              {
+                id: "bm-x",
+                sampleIndex: 2,
+                time: 0.002,
+                channelId: "Z_MISSING",
+              },
+            ],
+          }),
+        ),
+      },
+      { name: "data/ch-0.f32", data: chBytes },
+    ]);
+    const decodedFallback = await decodeOswf(unknownChBuf);
+    expect(decodedFallback.annotations).toEqual([
+      { id: "bm-x", sampleIndex: 2, time: 0.002 },
+    ]);
+
+    const invalidCases: unknown[] = [
+      "not-an-array",
+      [{ id: "", sampleIndex: 0, time: 0 }],
+      [
+        { id: "dup", sampleIndex: 0, time: 0 },
+        { id: "dup", sampleIndex: 1, time: 0.001 },
+      ],
+      [{ id: "neg", sampleIndex: -1, time: 0 }],
+      [{ id: "oob", sampleIndex: 4, time: 0 }],
+      [{ id: "float", sampleIndex: 1.5, time: 0 }],
+      [{ id: "bad-time", sampleIndex: 0, time: null }],
+      [{ id: "long-label", sampleIndex: 0, time: 0, label: "x".repeat(65) }],
+      [{ id: "long-note", sampleIndex: 0, time: 0, note: "n".repeat(2001) }],
+      Array.from({ length: 101 }, (_, idx) => ({
+        id: `bm-${idx}`,
+        sampleIndex: 0,
+        time: 0,
+      })),
+    ];
+
+    for (const annotations of invalidCases) {
+      const badBuf = await createZip([
+        {
+          name: "manifest.json",
+          data: enc.encode(JSON.stringify({ ...baseManifest, annotations })),
+        },
+        { name: "data/ch-0.f32", data: chBytes },
+      ]);
+      await expect(decodeOswf(badBuf)).rejects.toMatchObject({
+        code: "oswf_invalid_manifest",
+      });
+    }
   });
 });

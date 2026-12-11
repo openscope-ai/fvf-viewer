@@ -23,7 +23,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCaptureStore } from "../../state/captureStore";
 import { useZoomHistoryStore } from "../../state/zoomHistoryStore";
 import { useReferenceStore } from "../../state/referenceStore";
-import { resetView } from "../../state/captureSession";
+import {
+  resetView,
+  toggleBookmarksPanel,
+  toggleMeasurementsPanel,
+} from "../../state/captureSession";
+import { useBookmarksStore } from "../../state/bookmarksStore";
 import { useChannelDisplayStore } from "../../state/channelDisplayStore";
 import {
   CHANNEL_NAME_MAX_LENGTH,
@@ -171,9 +176,10 @@ export default function WaveformToolbar({
   const stackMode = useChannelDisplayStore((state) => state.stackMode);
   const setStackMode = useChannelDisplayStore((state) => state.setStackMode);
 
-  // Issue #278: automatic amplitude measurements table toggle.
+  // Issue #278 / #289: docked measurements & bookmarks panels (mutually exclusive).
   const measurementsOpen = useMeasurementsStore((state) => state.isOpen);
-  const toggleMeasurements = useMeasurementsStore((state) => state.toggleOpen);
+  const bookmarksOpen = useBookmarksStore((state) => state.isOpen);
+  const bookmarkCount = useBookmarksStore((state) => state.bookmarks.length);
 
   // Issue #287: viewport zoom/pan history back/forward
   const canGoBack = useZoomHistoryStore((state) => state.canGoBack);
@@ -658,9 +664,28 @@ export default function WaveformToolbar({
           aria-label="Toggle amplitude measurements table"
           title="Toggle amplitude measurements table"
           data-testid="measurements-toggle-button"
-          onClick={toggleMeasurements}
+          onClick={toggleMeasurementsPanel}
         >
           Measurements
+        </button>
+        <button
+          type="button"
+          className={`waveform-bookmarks-button${bookmarksOpen ? " waveform-bookmarks-button--active" : ""}`}
+          aria-pressed={bookmarksOpen}
+          aria-label={`Toggle bookmarks panel${bookmarkCount > 0 ? ` (${bookmarkCount})` : ""}`}
+          title="Toggle bookmarks panel (B to add bookmark)"
+          data-testid="bookmarks-toggle-button"
+          onClick={toggleBookmarksPanel}
+        >
+          <span>Bookmarks</span>
+          {bookmarkCount > 0 && (
+            <span
+              className="waveform-bookmarks-count"
+              data-testid="bookmarks-count-badge"
+            >
+              {bookmarkCount}
+            </span>
+          )}
         </button>
         <CsvExportButton />
         <PngSnapshotButton />

@@ -9,6 +9,8 @@ import { useLaneLayoutStore } from "./laneLayoutStore";
 import { useReferenceStore } from "./referenceStore";
 import { useViewportStore } from "./viewportStore";
 import { useZoomHistoryStore } from "./zoomHistoryStore";
+import { useBookmarksStore } from "./bookmarksStore";
+import { BOOKMARKS_STORAGE_KEY } from "../capture/bookmarks";
 import {
   beginPrimaryIngestion,
   CaptureSession,
@@ -426,5 +428,62 @@ describe("CaptureSession coordinator (issue #357)", () => {
     expect(useReferenceStore.getState().parseState).toBe("error");
     expect(useReferenceStore.getState().capture).toBeNull();
     expect(useChannelNamesStore.getState().refFileKey).toBeNull();
+  });
+
+  it("manages bookmark lifecycle: Reset View preserves, .oswf Primary overrides & syncs, Reference ignores, capture switch swaps", async () => {
+    const backing = stubStorage();
+    const fvfCapture = makeCapture(["A", "B"], 50, "20260101120000");
+    parseCaptureBuffer.mockResolvedValueOnce(fvfCapture);
+    await ingestPrimary(new ArrayBuffer(8), "primary.fvf");
+
+    const created = useBookmarksStore.getState().addBookmark({
+      sampleIndex: 10,
+      time: 0.01,
+      label: "Local bm",
+      channelId: "A",
+    });
+    expect(created).not.toBeNull();
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(1);
+
+    // Reset View preserves bookmarks.
+    resetView();
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(1);
+    expect(useBookmarksStore.getState().bookmarks[0]?.label).toBe("Local bm");
+
+    // Reference .oswf annotations are ignored and Primary bookmarks stay untouched.
+    const refWithAnnotations: ParsedCapture = {
+      ...makeCapture(["A"], 50, "20260101130000"),
+      annotations: [
+        { id: "ref-bm", sampleIndex: 5, time: 0.005, label: "Ref" },
+      ],
+    };
+    parseCaptureBuffer.mockResolvedValueOnce(refWithAnnotations);
+    resampleToGrid.mockResolvedValueOnce(new Float32Array(50));
+    await ingestReference(new ArrayBuffer(8), "ref.oswf");
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(1);
+    expect(useBookmarksStore.getState().bookmarks[0]?.label).toBe("Local bm");
+
+    // Opening an .oswf as Primary with embedded annotations takes precedence and syncs localStorage.
+    const oswfPrimary: ParsedCapture = {
+      ...makeCapture(["A", "B"], 50, "20260101120000"),
+      annotations: [
+        { id: "oswf-bm", sampleIndex: 25, time: 0.025, label: "From OSWF" },
+      ],
+    };
+    parseCaptureBuffer.mockResolvedValueOnce(oswfPrimary);
+    await ingestPrimary(new ArrayBuffer(8), "primary.fvf");
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(1);
+    expect(useBookmarksStore.getState().bookmarks[0]?.id).toBe("oswf-bm");
+
+    // Returning to landing clears in-memory bookmarks while keeping persisted storage.
+    returnToLanding();
+    expect(useBookmarksStore.getState().bookmarks).toEqual([]);
+    expect(backing.get(BOOKMARKS_STORAGE_KEY)).toContain("From OSWF");
+
+    // Reopening capture without embedded annotations restores persisted bookmarks.
+    parseCaptureBuffer.mockResolvedValueOnce(fvfCapture);
+    await ingestPrimary(new ArrayBuffer(8), "primary.fvf");
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(1);
+    expect(useBookmarksStore.getState().bookmarks[0]?.label).toBe("From OSWF");
   });
 });

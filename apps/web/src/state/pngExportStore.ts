@@ -27,6 +27,8 @@ export interface PngExportSettings {
   cursors: boolean;
   /** Graticule grid in the export (on-screen view untouched). */
   grid: boolean;
+  /** On-canvas bookmark flags & guide lines in the export (issue #289). */
+  bookmarks: boolean;
   /** Custom download filename; empty falls back to the derived capture name. */
   fileName: string;
 }
@@ -37,6 +39,7 @@ export const PNG_EXPORT_DEFAULTS: PngExportSettings = {
   readoutCard: "full",
   cursors: true,
   grid: true,
+  bookmarks: true,
   fileName: "",
 };
 
@@ -80,6 +83,9 @@ function readStored(): Partial<PngExportSettings> {
       if (typeof record.cursors === "boolean")
         settings.cursors = record.cursors;
       if (typeof record.grid === "boolean") settings.grid = record.grid;
+      if (typeof record.bookmarks === "boolean") {
+        settings.bookmarks = record.bookmarks;
+      }
       if (typeof record.fileName === "string") {
         settings.fileName = sanitizeFileNameDraft(record.fileName);
       }
@@ -96,6 +102,7 @@ function writeStored(settings: PngExportSettings): void {
       s.readoutCard === PNG_EXPORT_DEFAULTS.readoutCard &&
       s.cursors === PNG_EXPORT_DEFAULTS.cursors &&
       s.grid === PNG_EXPORT_DEFAULTS.grid &&
+      s.bookmarks === PNG_EXPORT_DEFAULTS.bookmarks &&
       s.fileName === PNG_EXPORT_DEFAULTS.fileName,
   });
 }
@@ -107,7 +114,8 @@ export function isDefaultExportSettings(settings: PngExportSettings): boolean {
     settings.background === "opaque" &&
     settings.readoutCard === "full" &&
     settings.cursors &&
-    settings.grid
+    settings.grid &&
+    settings.bookmarks
   );
 }
 
@@ -118,6 +126,7 @@ export interface PngExportStoreState {
   setReadoutCard: (card: PngExportReadoutCard) => void;
   setCursors: (cursors: boolean) => void;
   setGrid: (grid: boolean) => void;
+  setBookmarks: (bookmarks: boolean) => void;
   setFileName: (fileName: string) => void;
 }
 
@@ -142,6 +151,7 @@ export function createPngExportStore() {
       setReadoutCard: (readoutCard) => update({ readoutCard }),
       setCursors: (cursors) => update({ cursors }),
       setGrid: (grid) => update({ grid }),
+      setBookmarks: (bookmarks) => update({ bookmarks }),
       setFileName: (fileName) => update({ fileName }),
     };
   });

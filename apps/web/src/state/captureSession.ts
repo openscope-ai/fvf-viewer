@@ -34,6 +34,53 @@ import { useReferenceStore } from "./referenceStore";
 import { useViewportStore, type ChannelTag } from "./viewportStore";
 import { useZoomHistoryStore } from "./zoomHistoryStore";
 import { useOswfExportStore } from "./oswfExportStore";
+import { useBookmarksStore } from "./bookmarksStore";
+import { useMeasurementsStore } from "./measurementsStore";
+
+// Mutual exclusion between docked bottom panels (#289 AC3).
+useBookmarksStore.subscribe((state, prevState) => {
+  if (
+    state.isOpen &&
+    !prevState.isOpen &&
+    useMeasurementsStore.getState().isOpen
+  ) {
+    useMeasurementsStore.getState().setOpen(false);
+  }
+});
+
+useMeasurementsStore.subscribe((state, prevState) => {
+  if (
+    state.isOpen &&
+    !prevState.isOpen &&
+    useBookmarksStore.getState().isOpen
+  ) {
+    useBookmarksStore.getState().setOpen(false);
+  }
+});
+
+export function setBookmarksPanelOpen(open: boolean): void {
+  if (open) {
+    useMeasurementsStore.getState().setOpen(false);
+  }
+  useBookmarksStore.getState().setOpen(open);
+}
+
+export function toggleBookmarksPanel(): void {
+  const next = !useBookmarksStore.getState().isOpen;
+  setBookmarksPanelOpen(next);
+}
+
+export function setMeasurementsPanelOpen(open: boolean): void {
+  if (open) {
+    useBookmarksStore.getState().setOpen(false);
+  }
+  useMeasurementsStore.getState().setOpen(open);
+}
+
+export function toggleMeasurementsPanel(): void {
+  const next = !useMeasurementsStore.getState().isOpen;
+  setMeasurementsPanelOpen(next);
+}
 
 export interface ResetViewOptions {
   channelsOverride?: ChannelTag[];
@@ -121,6 +168,7 @@ function clearPrimarySessionState(): void {
   useChannelNamesStore.getState().setFileKey(null);
   useLaneLayoutStore.getState().setFileKey(null);
   useChannelDisplayStore.getState().setFileKey(null);
+  useBookmarksStore.getState().setFileKey(null);
   useZoomHistoryStore.getState().reset();
   useOswfExportStore.getState().reset();
 }
@@ -151,6 +199,11 @@ function syncPrimaryCaptureStores(
   useChannelNamesStore.getState().setFileKey(fileKey);
   useLaneLayoutStore.getState().setFileKey(fileKey);
   useChannelDisplayStore.getState().setFileKey(fileKey);
+  if (capture.annotations !== undefined) {
+    useBookmarksStore.getState().replaceFromOswf(fileKey, capture.annotations);
+  } else {
+    useBookmarksStore.getState().setFileKey(fileKey);
+  }
 
   // Restore or clear non-destructive custom names & Invert ± when opening an `.oswf` archive.
   if (capture.userEdits?.channelNames) {
@@ -320,6 +373,8 @@ export function returnToLanding(): void {
   useChannelNamesStore.getState().setFileKey(null);
   useLaneLayoutStore.getState().setFileKey(null);
   useChannelDisplayStore.getState().setFileKey(null);
+  useBookmarksStore.getState().setFileKey(null);
+  useBookmarksStore.getState().setOpen(false);
   useCaptureStore.getState().reset();
 }
 
@@ -338,6 +393,8 @@ export function resetSession(): void {
   useChannelNamesStore.getState().setFileKey(null);
   useChannelNamesStore.getState().setRefFileKey(null);
   useLaneLayoutStore.getState().setFileKey(null);
+  useBookmarksStore.getState().reset();
+  useMeasurementsStore.getState().reset();
   useBadgePopoverStore.getState().setOpen(null);
 }
 

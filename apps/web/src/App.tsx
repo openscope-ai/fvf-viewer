@@ -4,6 +4,7 @@ import Oscilloscope from "./components/canvas/Oscilloscope";
 import WaveformToolbar from "./components/toolbar/WaveformToolbar";
 import MetadataBanner from "./components/banner/MetadataBanner";
 import MeasurementsTable from "./components/measurements/MeasurementsTable";
+import BookmarksPanel from "./components/bookmarks/BookmarksPanel";
 import FileIngestion from "./components/ingestion/FileIngestion";
 import ErrorModal from "./components/modals/ErrorModal";
 import DesktopRoadblock from "./components/guards/DesktopRoadblock";
@@ -70,6 +71,7 @@ export default function App() {
               <WaveformToolbar />
               <Oscilloscope />
               <MeasurementsTable capture={capture} />
+              <BookmarksPanel capture={capture} />
             </>
           ) : null}
         </FileIngestion>

@@ -8,7 +8,7 @@
  */
 
 import type { ChannelCatalog, PlotChannel } from "../../capture/channelCatalog";
-import type { ParsedCapture } from "../../types/capture";
+import type { CaptureBookmark, ParsedCapture } from "../../types/capture";
 import type { ChannelDisplayConfigs, ChannelKey } from "./channelDisplay";
 
 export type LaneWeights = Partial<Record<ChannelKey, number>>;
@@ -30,6 +30,12 @@ export interface ChartChrome {
   readonly omitGrid: boolean;
   /** Text color for ground flag tag letters ("A", "RA", ...). */
   readonly groundFlagText: string;
+  /** Bookmark flag and guide line palette tokens. */
+  readonly bookmarkBg: string;
+  readonly bookmarkBorder: string;
+  readonly bookmarkText: string;
+  readonly bookmarkGuide: string;
+  readonly bookmarkHighlight: string;
   /** Effective color for channel axes, lane titles, and ground flags. */
   readonly channelColor: (ch: PlotChannel) => string;
   /** Effective stroke CSS for channel traces (may include rgba opacity). */
@@ -48,6 +54,10 @@ export interface ChartRenderState extends LaneLayoutState {
   readonly capture: ParsedCapture;
   readonly displayConfigs: ChannelDisplayConfigs;
   readonly chrome: ChartChrome;
+  /** Sample-pinned bookmarks rendered via the unified draw hook (#289). */
+  readonly bookmarks?: readonly CaptureBookmark[];
+  /** Currently highlighted bookmark ID during jump pulse (#289). */
+  readonly highlightedBookmarkId?: string | null;
   /** Optional File 2 T2 trigger state (present when a reference comparison is active). */
   readonly t2?: {
     readonly timeSlipSamples: number;

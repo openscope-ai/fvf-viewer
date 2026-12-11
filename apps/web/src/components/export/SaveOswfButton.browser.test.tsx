@@ -11,7 +11,8 @@ import { createRoot, type Root } from "react-dom/client";
 import App from "../../App";
 import { buildDisplayData } from "../../capture/channelUnits";
 import { decodeOswf } from "../../oswf/decode";
-import { createZip } from "../../oswf/zip";
+import { createZip, readZip } from "../../oswf/zip";
+import { useBookmarksStore } from "../../state/bookmarksStore";
 import { CaptureSession, resetSession } from "../../state/captureSession";
 import { useCaptureStore } from "../../state/captureStore";
 import { useChannelDisplayStore } from "../../state/channelDisplayStore";
@@ -405,5 +406,53 @@ describe("Save .oswf & worker round-trip (browser)", () => {
     await expect
       .element(page.getByTestId("error-modal"))
       .toHaveTextContent(/Unsupported \.oswf Version/i);
+  });
+
+  it("omits deleted bookmarks instead of resurrecting stale capture.annotations when re-saving an annotated .oswf", async () => {
+    const capture = makeOverloadCapture();
+    const annotated = await encodeCaptureToOswf(capture, undefined, {
+      annotations: [
+        {
+          id: "bm-to-delete",
+          sampleIndex: 1,
+          time: 0.001,
+          label: "Transient",
+          note: "Will be removed",
+        },
+      ],
+    });
+
+    await act(async () => {
+      await CaptureSession.ingestPrimary(
+        annotated.slice(0),
+        "annotated-resave.oswf",
+      );
+    });
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(1);
+
+    await act(async () => {
+      useBookmarksStore.getState().deleteBookmark("bm-to-delete");
+    });
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(0);
+
+    await page.getByTestId("save-oswf-button").click();
+    await vi.waitFor(() => {
+      expect(capturedBlobs.length).toBe(1);
+    });
+    const resavedBytes = await capturedBlobs[0]!.blob.arrayBuffer();
+    const resavedFiles = await readZip(resavedBytes);
+    const resavedManifest = JSON.parse(
+      new TextDecoder().decode(resavedFiles.get("manifest.json")!),
+    );
+    expect(resavedManifest.schemaVersion).toBe("1.0.0");
+    expect(resavedManifest.annotations).toBeUndefined();
+
+    await act(async () => {
+      await CaptureSession.ingestPrimary(
+        resavedBytes.slice(0),
+        "resaved-empty.oswf",
+      );
+    });
+    expect(useBookmarksStore.getState().bookmarks).toHaveLength(0);
   });
 });

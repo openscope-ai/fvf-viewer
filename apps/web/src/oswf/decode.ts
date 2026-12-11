@@ -5,7 +5,9 @@
  * TypedArrays, and produces a normalized `ParsedCapture`.
  */
 
+import { resolveBookmarkTime, sortBookmarks } from "../capture/bookmarks";
 import type {
+  CaptureBookmark,
   CaptureMetadata,
   ChannelInfo,
   DerivedChannelView,
@@ -356,6 +358,31 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
       : {}),
   };
 
+  const annotations: CaptureBookmark[] | undefined =
+    manifest.annotations !== undefined
+      ? sortBookmarks(
+          manifest.annotations.map((item) => ({
+            id: item.id,
+            sampleIndex: item.sampleIndex,
+            time:
+              item.time !== undefined
+                ? item.time
+                : resolveBookmarkTime(timestamps, item.sampleIndex),
+            ...(item.label !== undefined ? { label: item.label } : {}),
+            ...(item.note !== undefined ? { note: item.note } : {}),
+            ...(item.channelId !== undefined
+              ? { channelId: item.channelId }
+              : {}),
+            ...(item.createdAt !== undefined
+              ? { createdAt: item.createdAt }
+              : {}),
+            ...(item.updatedAt !== undefined
+              ? { updatedAt: item.updatedAt }
+              : {}),
+          })),
+        )
+      : undefined;
+
   return {
     timestamps,
     channels,
@@ -363,5 +390,6 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
     warnings: prov?.warnings ?? [],
     metadata,
     userEdits: manifest.userEdits ?? {},
+    ...(annotations !== undefined ? { annotations } : {}),
   };
 }

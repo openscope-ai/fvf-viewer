@@ -8,7 +8,7 @@
  */
 
 import type uPlot from "uplot";
-import type { ParsedCapture } from "../../types/capture";
+import type { CaptureBookmark, ParsedCapture } from "../../types/capture";
 import type {
   ReadoutCardSnapshot,
   ReadoutSnapshotRow,
@@ -503,6 +503,11 @@ const RENDER_CHROME = {
     trigger: "#888888",
     triggerGlyphClear: "#FFFFFF",
     separator: LIGHT_THEME.laneSeparator,
+    bookmarkBg: LIGHT_THEME.bookmarkBg,
+    bookmarkBorder: LIGHT_THEME.bookmarkBorder,
+    bookmarkText: LIGHT_THEME.bookmarkText,
+    bookmarkGuide: LIGHT_THEME.bookmarkGuide,
+    bookmarkHighlight: LIGHT_THEME.bookmarkHighlight,
   },
   dark: {
     axisText: "#888888",
@@ -511,6 +516,11 @@ const RENDER_CHROME = {
     trigger: "#555555",
     triggerGlyphClear: "#000000",
     separator: DARK_THEME.laneSeparator,
+    bookmarkBg: DARK_THEME.bookmarkBg,
+    bookmarkBorder: DARK_THEME.bookmarkBorder,
+    bookmarkText: DARK_THEME.bookmarkText,
+    bookmarkGuide: DARK_THEME.bookmarkGuide,
+    bookmarkHighlight: DARK_THEME.bookmarkHighlight,
   },
 } as const;
 
@@ -523,6 +533,7 @@ export interface PrintRenderContext {
   readonly laneWeights: LaneWeights;
   readonly displayConfigs: ChannelDisplayConfigs;
   readonly refLanes?: readonly Float32Array[];
+  readonly bookmarks?: readonly CaptureBookmark[];
   readonly t2?: {
     readonly timeSlipSamples: number;
     readonly accentColor: string;
@@ -539,6 +550,8 @@ export interface PrintComposeOptions extends SnapshotOptions {
   palette?: RenderPalette;
   /** Issue #252: omit the graticule grid (on-screen view untouched). */
   omitGrid?: boolean;
+  /** Issue #289: omit on-canvas bookmarks (on-screen view untouched). */
+  omitBookmarks?: boolean;
   /** Explicit frozen render context (falls back to a pure Overlay primary/series catalog). */
   renderContext?: PrintRenderContext;
 }
@@ -622,6 +635,10 @@ export async function composePrintSnapshot(
     stackMode: options.renderContext?.stackMode ?? false,
     laneWeights: options.renderContext?.laneWeights ?? {},
     displayConfigs: options.renderContext?.displayConfigs ?? {},
+    bookmarks: options.omitBookmarks
+      ? []
+      : (options.renderContext?.bookmarks ?? []),
+    highlightedBookmarkId: null,
     t2: options.renderContext?.t2 ?? null,
     chrome: {
       background: overlay.background,
@@ -635,6 +652,11 @@ export async function composePrintSnapshot(
       fillBackground: !options.transparent,
       omitGrid: Boolean(options.omitGrid),
       groundFlagText: "#555555",
+      bookmarkBg: chrome.bookmarkBg,
+      bookmarkBorder: chrome.bookmarkBorder,
+      bookmarkText: chrome.bookmarkText,
+      bookmarkGuide: chrome.bookmarkGuide,
+      bookmarkHighlight: chrome.bookmarkHighlight,
       channelColor: (ch) =>
         options.series[ch.channelIndex]?.color ?? chrome.axisText,
       channelStroke: (ch) =>

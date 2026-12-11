@@ -36,11 +36,12 @@ node apps/server/dist/start.js   # http://localhost:3000
 - **Oscilloscope workspace** — 60 FPS multi-channel canvas (uPlot) with
   box-zoom, per-channel Y axes with canonical SI units, and adaptive
   time-axis units.
-- **Measurement cursors** — dual snapping cursors with a live readout card,
-  Δt / 1/Δt, per-channel deltas, and out-of-view recovery markers.
+- **Measurement cursors & annotations** — dual snapping cursors with a live readout card,
+  Δt / 1/Δt, per-channel deltas, out-of-view recovery markers, and sample-pinned
+  bookmarks with free-text annotations.
 - **Exports & Open Format** — save/reopen portable
   [`.oswf` v1](spec/oswf-v1.md) archives (lossless physical streams +
-  reversible custom names & `Invert ±`), lossless CSV (metadata header + full
+  reversible custom names, `Invert ±`, and `manifest.annotations`), lossless CSV (metadata header + full
   sample table), and high-resolution PNG snapshots.
 - **Robust decoding** — localized (EN/DE) headers, comma-decimal timebases,
   non-sequential channel sets, unaligned payload offsets, and typed error
