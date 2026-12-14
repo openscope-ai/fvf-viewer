@@ -8,6 +8,22 @@
  * exact agreement through `crates/fvf-wasm/tests/fixtures/error-taxonomy.json`.
  */
 
+import type {
+  BundledReferenceCapture,
+  CaptureWorkspaceState,
+} from "../capture/workspaceState";
+
+export type {
+  BundledReferenceCapture,
+  CaptureWorkspaceState,
+  WorkspaceBounds,
+  WorkspaceChannelTransform,
+  WorkspaceCursorsState,
+  WorkspaceMeasurementsState,
+  WorkspaceSoloState,
+  WorkspaceViewportState,
+} from "../capture/workspaceState";
+
 export const PARSE_ERROR_CODES = [
   "invalid_signature",
   "unsupported_capture_version",
@@ -254,6 +270,10 @@ export interface ParsedCapture {
   userEdits?: CaptureUserEdits;
   /** Sample-pinned user annotations restored when opening an `.oswf` archive. */
   annotations?: CaptureBookmark[];
+  /** Portable workspace & cursor state restored from `.oswf` v1.2+ (`#290`). */
+  workspace?: CaptureWorkspaceState;
+  /** Bundled File 2 comparison capture & aligned Time Slip (`#290`). */
+  bundledReference?: BundledReferenceCapture;
 }
 
 /** Typed parse/archive failure payload. */

@@ -9,6 +9,7 @@
  */
 
 import { create } from "zustand";
+import type { WorkspaceMeasurementsState } from "../capture/workspaceState";
 import {
   type MeasurementAccumulator,
   updateAccumulator,
@@ -46,6 +47,11 @@ export interface MeasurementsState {
   setGatingMode: (mode: MeasurementGatingMode) => void;
   setShowStats: (show: boolean) => void;
   toggleShowStats: () => void;
+  applyWorkspaceConfig: (
+    config: WorkspaceMeasurementsState,
+    options?: { persistOpen?: boolean },
+  ) => void;
+  rehydrateDefaultsFromStorage: () => void;
   accumulateBatch: (items: MeasurementBatchItem[]) => void;
   clearStats: () => void;
   reset: () => void;
@@ -77,6 +83,27 @@ export const useMeasurementsStore = create<MeasurementsState>((set) => ({
   },
   toggleShowStats: () => {
     set((state) => ({ showStats: !state.showStats }));
+  },
+  applyWorkspaceConfig: (config, options) => {
+    if (options?.persistOpen) {
+      saveMeasurementsOpen(config.open);
+    }
+    set({
+      isOpen: config.open,
+      gatingMode: config.gatingMode,
+      showStats: config.showStats,
+      accumulators: {},
+      lastSignatures: {},
+    });
+  },
+  rehydrateDefaultsFromStorage: () => {
+    set({
+      isOpen: loadMeasurementsOpen(),
+      gatingMode: "visible",
+      showStats: false,
+      accumulators: {},
+      lastSignatures: {},
+    });
   },
   accumulateBatch: (items: MeasurementBatchItem[]) => {
     set((state) => {

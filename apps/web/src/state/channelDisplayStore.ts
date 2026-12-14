@@ -171,6 +171,14 @@ export interface ChannelDisplayStoreState {
    * channel transforms and primary solo state intact.
    */
   clearRefTransforms: () => void;
+  /** Applies workspace display settings atomically with optional persistence (`#290`). */
+  applyWorkspaceDisplay: (params: {
+    fileKey: string | null;
+    stackMode: boolean;
+    keyConfigs: ChannelDisplayConfigs;
+    solo: SoloState | null;
+    persistToStorage: boolean;
+  }) => void;
   reset: () => void;
 }
 
@@ -184,12 +192,16 @@ export interface ChannelDisplayStoreState {
 const PERSIST_DEBOUNCE_MS = 120;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Persists the current state immediately, cancelling any pending write. */
-export function flushPersist(): void {
+function cancelPendingPersist(): void {
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
+}
+
+/** Persists the current state immediately, cancelling any pending write. */
+export function flushPersist(): void {
+  cancelPendingPersist();
   writeStored(useChannelDisplayStore.getState());
 }
 
@@ -338,6 +350,68 @@ export function createChannelDisplayStore() {
           ...(clearRefSolo ? { solo: null } : {}),
         };
       }),
+
+    applyWorkspaceDisplay: ({
+      fileKey,
+      stackMode,
+      keyConfigs,
+      solo,
+      persistToStorage,
+    }) => {
+      cancelPendingPersist();
+      const cleanConfigs: ChannelDisplayConfigs = {};
+      for (const [key, cfg] of Object.entries(keyConfigs)) {
+        if (!isChannelKey(key) || !cfg) continue;
+        const normalized: ChannelDisplayConfig = {};
+        if (
+          typeof cfg.yScalePercent === "number" &&
+          Number.isFinite(cfg.yScalePercent) &&
+          normalizeYScalePercent(cfg.yScalePercent) !== DEFAULT_Y_SCALE_PERCENT
+        ) {
+          normalized.yScalePercent = normalizeYScalePercent(cfg.yScalePercent);
+        }
+        if (
+          typeof cfg.offset === "number" &&
+          Number.isFinite(cfg.offset) &&
+          normalizeOffset(cfg.offset) !== DEFAULT_OFFSET
+        ) {
+          normalized.offset = normalizeOffset(cfg.offset);
+        }
+        if (cfg.inverted === true) {
+          normalized.inverted = true;
+        }
+        if (!isDefaultConfig(normalized)) {
+          cleanConfigs[key] = normalized;
+        }
+      }
+      const cleanSolo: SoloState | null =
+        solo && isChannelKey(solo.key)
+          ? { key: solo.key, savedActive: [...solo.savedActive] }
+          : null;
+      set(() => ({
+        fileKey,
+        stackMode,
+        keyConfigs: cleanConfigs,
+        solo: cleanSolo,
+      }));
+      if (persistToStorage) {
+        writeStored({
+          fileKey,
+          stackMode,
+          keyConfigs: cleanConfigs,
+          solo: cleanSolo,
+        } as ChannelDisplayStoreState);
+        if (fileKey) {
+          const stored = readStoredStackModes();
+          if (!stackMode) {
+            stored[fileKey] = false;
+          } else {
+            delete stored[fileKey];
+          }
+          writeStoredStackModes(stored);
+        }
+      }
+    },
 
     reset: () => {
       commit(set, () => ({ keyConfigs: {}, solo: null }));

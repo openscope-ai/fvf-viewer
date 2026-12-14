@@ -188,15 +188,21 @@ export function collectCaptureTransferBuffers(
       seen.add(view.buffer);
     }
   };
-  add(capture.timestamps);
-  for (const ch of capture.channels) {
-    add(ch.data);
-    add(ch.overloadFlags);
-    add(ch.rawCounts);
-  }
-  for (const ch of capture.derivedChannels) {
-    add(ch.data);
-    add(ch.rawCounts);
+  const collectBody = (body: ParsedCapture): void => {
+    add(body.timestamps);
+    for (const ch of body.channels) {
+      add(ch.data);
+      add(ch.overloadFlags);
+      add(ch.rawCounts);
+    }
+    for (const ch of body.derivedChannels) {
+      add(ch.data);
+      add(ch.rawCounts);
+    }
+  };
+  collectBody(capture);
+  if (capture.bundledReference?.capture) {
+    collectBody(capture.bundledReference.capture);
   }
   return Array.from(seen);
 }

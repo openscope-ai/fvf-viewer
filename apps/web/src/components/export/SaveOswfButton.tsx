@@ -1,23 +1,75 @@
 /**
- * Header `Save .oswf ▾` split-action control (issue #378):
+ * Header `Save .oswf ▾` split-action control (issue #378, extended in #290):
  * - Primary button: 1-click non-destructive client-side `.oswf` ZIP export
- *   encoded off the main thread in the dedicated Web Worker.
- * - Chevron button (`▾`): opens the anchored filename/options popover.
+ *   encoded off the main thread in the dedicated Web Worker (with optional
+ *   portable `workspace` state and bundled Reference Capture + aligned Δt).
+ * - Chevron button (`▾`): opens the anchored options/filename popover.
  * No capture data ever leaves the browser.
  */
 
 import { useCallback, useRef, useState } from "react";
+import { makeChannelId } from "../../capture/channelCatalog";
 import { useBookmarksStore } from "../../state/bookmarksStore";
+import { collectCurrentWorkspaceState } from "../../state/captureSession";
 import { useCaptureStore } from "../../state/captureStore";
 import { useChannelDisplayStore } from "../../state/channelDisplayStore";
 import { useChannelNamesStore } from "../../state/channelNamesStore";
 import { useOswfExportStore } from "../../state/oswfExportStore";
-import type { CaptureUserEdits } from "../../types/capture";
+import { useReferenceStore } from "../../state/referenceStore";
+import type { CaptureUserEdits, ParsedCapture } from "../../types/capture";
 import { encodeCaptureToOswf } from "../../workers/workerClient";
 import { isChannelKey, isRefChannelKey } from "../canvas/channelDisplay";
 import { useBadgePopoverStore } from "../toolbar/badgeConfig/anchoredPopover";
 import { normalizeOswfFileName } from "./exportFileName";
 import SaveOswfPopover, { OSWF_EXPORT_POPOVER_KEY } from "./SaveOswfPopover";
+
+function collectSlotUserEdits(
+  capture: ParsedCapture,
+  slot: "primary" | "reference",
+  customNames: Readonly<Record<string, string>>,
+  displayConfigs: ReturnType<
+    typeof useChannelDisplayStore.getState
+  >["keyConfigs"],
+): CaptureUserEdits | undefined {
+  const channelNames: Record<string, string> = {};
+  const channelInvert: Record<string, boolean> = {};
+
+  for (const ch of capture.channels) {
+    const id = ch.id ?? ch.name;
+    const lookupKey =
+      slot === "reference" ? makeChannelId("reference", ch.name) : id;
+    const custom = (
+      customNames[lookupKey] ??
+      (slot === "reference"
+        ? customNames[makeChannelId("reference", id)]
+        : customNames[ch.name]) ??
+      ""
+    ).trim();
+    if (custom) {
+      channelNames[id] = custom;
+    }
+
+    const displayKey =
+      slot === "reference" ? makeChannelId("reference", ch.name) : ch.name;
+    if (
+      isChannelKey(displayKey) &&
+      (slot === "reference"
+        ? isRefChannelKey(displayKey)
+        : !isRefChannelKey(displayKey)) &&
+      displayConfigs[displayKey]?.inverted === true
+    ) {
+      channelInvert[ch.name] = true;
+    }
+  }
+
+  const hasNames = Object.keys(channelNames).length > 0;
+  const hasInvert = Object.keys(channelInvert).length > 0;
+  if (!hasNames && !hasInvert) return undefined;
+  return {
+    ...(hasNames ? { channelNames } : {}),
+    ...(hasInvert ? { channelInvert } : {}),
+  };
+}
 
 export default function SaveOswfButton() {
   const capture = useCaptureStore((state) => state.capture);
@@ -26,7 +78,16 @@ export default function SaveOswfButton() {
   const customNames = useChannelNamesStore((state) => state.names);
   const displayConfigs = useChannelDisplayStore((state) => state.keyConfigs);
   const customFileName = useOswfExportStore((state) => state.customFileName);
+  const includeWorkspace = useOswfExportStore(
+    (state) => state.includeWorkspace,
+  );
+  const includeReference = useOswfExportStore(
+    (state) => state.includeReference,
+  );
   const bookmarks = useBookmarksStore((state) => state.bookmarks);
+  const refCapture = useReferenceStore((state) => state.capture);
+  const refFileName = useReferenceStore((state) => state.fileName);
+  const timeSlipSamples = useReferenceStore((state) => state.timeSlipSamples);
   const openKey = useBadgePopoverStore((state) => state.openKey);
   const setOpen = useBadgePopoverStore((state) => state.setOpen);
   const popoverOpen = openKey === OSWF_EXPORT_POPOVER_KEY;
@@ -37,29 +98,39 @@ export default function SaveOswfButton() {
     if (!capture || saving) return;
     setSaving(true);
     try {
-      const channelNames: Record<string, string> = {};
-      const channelInvert: Record<string, boolean> = {};
-      for (const ch of capture.channels) {
-        const id = ch.id ?? ch.name;
-        const custom = (customNames[id] ?? customNames[ch.name] ?? "").trim();
-        if (custom) {
-          channelNames[id] = custom;
-        }
-        if (isChannelKey(ch.name) && !isRefChannelKey(ch.name)) {
-          if (displayConfigs[ch.name]?.inverted === true) {
-            channelInvert[ch.name] = true;
-          }
-        }
-      }
+      const userEdits =
+        collectSlotUserEdits(capture, "primary", customNames, displayConfigs) ??
+        {};
 
-      const userEdits: CaptureUserEdits = {
-        ...(Object.keys(channelNames).length > 0 ? { channelNames } : {}),
-        ...(Object.keys(channelInvert).length > 0 ? { channelInvert } : {}),
-      };
+      const bundleReference = refCapture !== null && includeReference;
+      const workspace = includeWorkspace
+        ? collectCurrentWorkspaceState({
+            includeReference: bundleReference,
+            includeInvert: false,
+            includeStackAndWeights: true,
+          })
+        : undefined;
+
+      const reference =
+        bundleReference && refCapture
+          ? {
+              capture: refCapture,
+              fileName: refFileName ?? undefined,
+              userEdits: collectSlotUserEdits(
+                refCapture,
+                "reference",
+                customNames,
+                displayConfigs,
+              ),
+              timeSlipSamples,
+            }
+          : undefined;
 
       const buffer = await encodeCaptureToOswf(capture, userEdits, {
         originalFileName: fileName ?? undefined,
         annotations: bookmarks,
+        ...(workspace !== undefined ? { workspace } : {}),
+        ...(reference !== undefined ? { reference } : {}),
       });
       const blob = new Blob([buffer], { type: "application/zip" });
       const url = URL.createObjectURL(blob);
@@ -86,6 +157,11 @@ export default function SaveOswfButton() {
     fileName,
     customFileName,
     bookmarks,
+    includeWorkspace,
+    includeReference,
+    refCapture,
+    refFileName,
+    timeSlipSamples,
   ]);
 
   const disabled = !capture || parseState === "parsing" || saving;

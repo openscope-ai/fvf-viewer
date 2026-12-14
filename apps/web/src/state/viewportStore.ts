@@ -9,6 +9,10 @@
  */
 
 import { create } from "zustand";
+import type {
+  WorkspaceBounds,
+  WorkspaceViewportState,
+} from "../capture/workspaceState";
 
 export type ChannelTag = "A" | "B" | "C" | "D" | string;
 
@@ -22,9 +26,16 @@ export interface ViewportBounds {
 export interface ViewportStoreState extends ViewportBounds {
   activeChannels: ChannelTag[];
   selectedChannel: ChannelTag | null;
+  /** Unstacked per-channel Y bounds keyed by channel ID (`"A"`, `"Ref-A"`, ...). */
+  channelYBounds: Record<string, WorkspaceBounds>;
+  /** One-shot initial viewport applied by `ViewportController.syncCapture` on restore. */
+  pendingInitialViewport: WorkspaceViewportState | null;
   /** Monotonic fit/reset request counter (0 = no fit requested yet). */
   fitRequest: number;
   setBounds: (bounds: Partial<ViewportBounds>) => void;
+  setChannelYBounds: (bounds: Record<string, WorkspaceBounds>) => void;
+  setPendingInitialViewport: (viewport: WorkspaceViewportState | null) => void;
+  consumePendingInitialViewport: () => WorkspaceViewportState | null;
   resetBounds: () => void;
   /** Requests a one-click Reset View viewport re-frame (full-capture fit). */
   requestFit: () => void;
@@ -38,13 +49,15 @@ export interface ViewportStoreState extends ViewportBounds {
 
 const DEFAULT_ACTIVE_CHANNELS: ChannelTag[] = ["A", "B", "C", "D"];
 
-export const useViewportStore = create<ViewportStoreState>((set) => ({
+export const useViewportStore = create<ViewportStoreState>((set, get) => ({
   xMin: null,
   xMax: null,
   yMin: null,
   yMax: null,
   activeChannels: [...DEFAULT_ACTIVE_CHANNELS],
   selectedChannel: DEFAULT_ACTIVE_CHANNELS[0] ?? null,
+  channelYBounds: {},
+  pendingInitialViewport: null,
   fitRequest: 0,
   setBounds: (bounds) =>
     set((state) => ({
@@ -53,12 +66,24 @@ export const useViewportStore = create<ViewportStoreState>((set) => ({
       yMin: bounds.yMin !== undefined ? bounds.yMin : state.yMin,
       yMax: bounds.yMax !== undefined ? bounds.yMax : state.yMax,
     })),
+  setChannelYBounds: (channelYBounds) => set({ channelYBounds }),
+  setPendingInitialViewport: (pendingInitialViewport) =>
+    set({ pendingInitialViewport }),
+  consumePendingInitialViewport: () => {
+    const pending = get().pendingInitialViewport;
+    if (pending !== null) {
+      set({ pendingInitialViewport: null });
+    }
+    return pending;
+  },
   resetBounds: () =>
     set({
       xMin: null,
       xMax: null,
       yMin: null,
       yMax: null,
+      channelYBounds: {},
+      pendingInitialViewport: null,
     }),
   requestFit: () => set((state) => ({ fitRequest: state.fitRequest + 1 })),
   toggleChannel: (channel) =>
@@ -149,6 +174,8 @@ export const useViewportStore = create<ViewportStoreState>((set) => ({
       xMax: null,
       yMin: null,
       yMax: null,
+      channelYBounds: {},
+      pendingInitialViewport: null,
       fitRequest: 0,
       activeChannels: [...DEFAULT_ACTIVE_CHANNELS],
       selectedChannel: DEFAULT_ACTIVE_CHANNELS[0] ?? null,

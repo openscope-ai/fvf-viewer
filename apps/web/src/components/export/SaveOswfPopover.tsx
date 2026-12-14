@@ -1,13 +1,16 @@
 /**
- * Save `.oswf` options popover (issue #378): lightweight anchored dialog for
- * customizing the downloaded `.oswf` filename, structured to host future
- * `#290` workspace/reference bundling toggles without redesigning the control.
+ * Save `.oswf` options popover (issue #378, extended in #290): anchored dialog
+ * for toggling workspace/cursor inclusion (`Include` vs `Data only`), optional
+ * bundled Reference Capture + aligned Δt (`With comparison` vs `Primary only`),
+ * and customizing the downloaded `.oswf` filename.
  */
 
 import { AnchoredPopover } from "../toolbar/badgeConfig/anchoredPopover";
 import { useCaptureStore } from "../../state/captureStore";
 import { PNG_FILE_NAME_MAX_LENGTH } from "../../state/pngExportStore";
 import { useOswfExportStore } from "../../state/oswfExportStore";
+import { useReferenceStore } from "../../state/referenceStore";
+import { OptionChips } from "./OptionChips";
 import { oswfFileName } from "./exportFileName";
 
 export const OSWF_EXPORT_POPOVER_KEY = "oswf-export";
@@ -17,8 +20,21 @@ export default function SaveOswfPopover(props: {
   onClose: (refocusAnchor: boolean) => void;
 }) {
   const customFileName = useOswfExportStore((s) => s.customFileName);
+  const includeWorkspace = useOswfExportStore((s) => s.includeWorkspace);
+  const includeReference = useOswfExportStore((s) => s.includeReference);
   const setCustomFileName = useOswfExportStore((s) => s.setCustomFileName);
+  const setIncludeWorkspace = useOswfExportStore((s) => s.setIncludeWorkspace);
+  const setIncludeReference = useOswfExportStore((s) => s.setIncludeReference);
   const captureFileName = useCaptureStore((s) => s.fileName);
+  const hasComparison = useReferenceStore((s) => s.capture !== null);
+
+  const hintText = includeWorkspace
+    ? hasComparison && includeReference
+      ? "Saves physical waveforms, bundled Reference Capture + Δt, bookmarks, and view & cursor state locally (.oswf)."
+      : "Saves physical waveforms, reversible edits, bookmarks, and view & cursor state locally (.oswf)."
+    : hasComparison && includeReference
+      ? "Data only: saves Primary + Reference waveforms, Δt, reversible channel edits, and bookmarks without viewport or cursor state."
+      : "Data only: saves unmodified physical waveforms, provenance, reversible channel edits, and bookmarks at default fit.";
 
   return (
     <AnchoredPopover
@@ -50,6 +66,46 @@ export default function SaveOswfPopover(props: {
           className="badge-settings-section"
           data-testid="oswf-export-section"
         >
+          <OptionChips<boolean>
+            label="View & cursors"
+            ariaLabel="Include view & cursor state"
+            domainClassName="oswf-export-domain"
+            value={includeWorkspace}
+            onSelect={setIncludeWorkspace}
+            options={[
+              {
+                value: true,
+                label: "Include",
+                testId: "oswf-workspace-include",
+              },
+              {
+                value: false,
+                label: "Data only",
+                testId: "oswf-workspace-data-only",
+              },
+            ]}
+          />
+          {hasComparison ? (
+            <OptionChips<boolean>
+              label="Dataset"
+              ariaLabel="Reference comparison bundling"
+              domainClassName="oswf-export-domain"
+              value={includeReference}
+              onSelect={setIncludeReference}
+              options={[
+                {
+                  value: true,
+                  label: "With comparison",
+                  testId: "oswf-ref-with-comparison",
+                },
+                {
+                  value: false,
+                  label: "Primary only",
+                  testId: "oswf-ref-primary-only",
+                },
+              ]}
+            />
+          ) : null}
           <div className="badge-setting-row">
             <span className="badge-setting-domain oswf-export-domain">
               Filename
@@ -67,9 +123,11 @@ export default function SaveOswfPopover(props: {
               />
             </div>
           </div>
-          <p className="badge-popover-hint" data-testid="oswf-export-hint">
-            Saves physical values, overload polarity, provenance, and reversible
-            channel names &amp; Invert ± locally (.oswf).
+          <p
+            className="badge-popover-hint oswf-export-hint"
+            data-testid="oswf-export-hint"
+          >
+            {hintText}
           </p>
         </div>
       </div>

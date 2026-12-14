@@ -2,13 +2,16 @@
  * `.oswf` v1 archive decoder (`spec/oswf-v1.md`): reads a validated ZIP32
  * archive, checks `manifest.json` schema and SemVer compatibility, decodes LE
  * binary streams (`f32le`, `f64le`, `u8`) into standalone transferable
- * TypedArrays, and produces a normalized `ParsedCapture`.
+ * TypedArrays, and produces a normalized `ParsedCapture` (including optional
+ * v1.1 `annotations` and v1.2 `workspace` + `bundledReference`).
  */
 
 import { resolveBookmarkTime, sortBookmarks } from "../capture/bookmarks";
 import type {
+  BundledReferenceCapture,
   CaptureBookmark,
   CaptureMetadata,
+  CaptureUserEdits,
   ChannelInfo,
   DerivedChannelView,
   DescriptorFlavor,
@@ -20,6 +23,10 @@ import {
   OswfError,
   manifestTimeAxisToSpec,
   validateManifest,
+  type OswfManifestCapture,
+  type OswfManifestChannel,
+  type OswfManifestDerivedChannel,
+  type OswfManifestProvenance,
   type OswfManifestTimeAxis,
 } from "./schema";
 import { readZip } from "./zip";
@@ -163,36 +170,21 @@ function countNonFiniteSamples(data: Float32Array): number {
   return count;
 }
 
-/** Decodes an untrusted `.oswf` ZIP32 `ArrayBuffer` into a normalized `ParsedCapture`. */
-export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
-  const files = await readZip(buffer);
-  const manifestBytes = files.get("manifest.json");
-  if (!manifestBytes) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      'Archive is missing required "manifest.json".',
-    );
-  }
+interface ManifestCaptureBody {
+  capture: OswfManifestCapture;
+  channels: OswfManifestChannel[];
+  derivedChannels?: OswfManifestDerivedChannel[];
+  provenance?: OswfManifestProvenance;
+  userEdits?: CaptureUserEdits;
+}
 
-  let rawManifest: unknown;
-  try {
-    const text = utf8Decoder.decode(manifestBytes);
-    rawManifest = JSON.parse(text);
-  } catch (err) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "manifest.json is not valid UTF-8 JSON.",
-      JSON.stringify({
-        reason: err instanceof Error ? err.message : String(err),
-      }),
-    );
-  }
-
-  const manifest = validateManifest(rawManifest);
-
+function decodeCaptureBody(
+  body: ManifestCaptureBody,
+  files: Map<string, Uint8Array>,
+): ParsedCapture {
   let timestamps: TimestampArray;
-  if (manifest.capture.timeAxis.kind === "explicit") {
-    const axis = manifest.capture.timeAxis;
+  if (body.capture.timeAxis.kind === "explicit") {
+    const axis = body.capture.timeAxis;
     const axisBytes = files.get(axis.stream);
     if (!axisBytes) {
       throw new OswfError(
@@ -206,18 +198,18 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
       axis.stream,
     );
   } else {
-    timestamps = buildUniformTimestamps(manifest.capture.timeAxis);
+    timestamps = buildUniformTimestamps(body.capture.timeAxis);
   }
 
   const defaultDeltaT =
-    manifest.capture.timeAxis.kind === "uniform"
-      ? manifest.capture.timeAxis.dt
+    body.capture.timeAxis.kind === "uniform"
+      ? body.capture.timeAxis.dt
       : nominalDeltaT(timestamps);
 
   const channels: WaveformChannel[] = [];
   const channelInfos: ChannelInfo[] = [];
 
-  for (const ch of manifest.channels) {
+  for (const ch of body.channels) {
     const dataBytes = files.get(ch.dataStream);
     if (!dataBytes) {
       throw new OswfError(
@@ -288,7 +280,7 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
   }
 
   const derivedChannels: DerivedChannelView[] = [];
-  for (const d of manifest.derivedChannels ?? []) {
+  for (const d of body.derivedChannels ?? []) {
     const dataBytes = files.get(d.dataStream);
     if (!dataBytes) {
       throw new OswfError(
@@ -319,7 +311,7 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
   }
 
   const firstPhysical = channelInfos.find((info) => !info.derived);
-  const prov = manifest.provenance;
+  const prov = body.provenance;
   const legacyTimestamp14 =
     typeof prov?.sourceMetadata?.timestamp14 === "string" &&
     /^\d{14}$/.test(prov.sourceMetadata.timestamp14)
@@ -331,13 +323,11 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
       : undefined;
 
   const metadata: CaptureMetadata = {
-    capturedAt: manifest.capture.capturedAt ?? null,
-    ...(manifest.capture.title !== undefined
-      ? { title: manifest.capture.title }
-      : {}),
-    timeAxis: manifestTimeAxisToSpec(manifest.capture.timeAxis),
-    ...(manifest.capture.scope !== undefined
-      ? { scopeHints: manifest.capture.scope }
+    capturedAt: body.capture.capturedAt ?? null,
+    ...(body.capture.title !== undefined ? { title: body.capture.title } : {}),
+    timeAxis: manifestTimeAxisToSpec(body.capture.timeAxis),
+    ...(body.capture.scope !== undefined
+      ? { scopeHints: body.capture.scope }
       : {}),
     ...(prov !== undefined ? { provenance: prov } : {}),
     samples: firstPhysical?.samples ?? timestamps.length,
@@ -347,16 +337,54 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
       ? { version: prov.version }
       : {}),
     ...(legacyFlavor !== undefined ? { flavor: legacyFlavor } : {}),
-    ...(manifest.capture.scope?.timebaseRaw !== undefined
-      ? { timebaseRaw: manifest.capture.scope.timebaseRaw }
+    ...(body.capture.scope?.timebaseRaw !== undefined
+      ? { timebaseRaw: body.capture.scope.timebaseRaw }
       : {}),
-    ...(manifest.capture.scope?.secondsPerDiv !== undefined
-      ? { secondsPerDiv: manifest.capture.scope.secondsPerDiv }
+    ...(body.capture.scope?.secondsPerDiv !== undefined
+      ? { secondsPerDiv: body.capture.scope.secondsPerDiv }
       : {}),
     ...(legacyTimestamp14 !== undefined
       ? { timestamp14: legacyTimestamp14 }
       : {}),
   };
+
+  return {
+    timestamps,
+    channels,
+    derivedChannels,
+    warnings: prov?.warnings ?? [],
+    metadata,
+    userEdits: body.userEdits ?? {},
+  };
+}
+
+/** Decodes an untrusted `.oswf` ZIP32 `ArrayBuffer` into a normalized `ParsedCapture`. */
+export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
+  const files = await readZip(buffer);
+  const manifestBytes = files.get("manifest.json");
+  if (!manifestBytes) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      'Archive is missing required "manifest.json".',
+    );
+  }
+
+  let rawManifest: unknown;
+  try {
+    const text = utf8Decoder.decode(manifestBytes);
+    rawManifest = JSON.parse(text);
+  } catch (err) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.json is not valid UTF-8 JSON.",
+      JSON.stringify({
+        reason: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+
+  const manifest = validateManifest(rawManifest);
+  const primary = decodeCaptureBody(manifest, files);
 
   const annotations: CaptureBookmark[] | undefined =
     manifest.annotations !== undefined
@@ -367,7 +395,7 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
             time:
               item.time !== undefined
                 ? item.time
-                : resolveBookmarkTime(timestamps, item.sampleIndex),
+                : resolveBookmarkTime(primary.timestamps, item.sampleIndex),
             ...(item.label !== undefined ? { label: item.label } : {}),
             ...(item.note !== undefined ? { note: item.note } : {}),
             ...(item.channelId !== undefined
@@ -383,13 +411,24 @@ export async function decodeOswf(buffer: ArrayBuffer): Promise<ParsedCapture> {
         )
       : undefined;
 
+  let bundledReference: BundledReferenceCapture | undefined;
+  if (manifest.reference) {
+    const refCapture = decodeCaptureBody(manifest.reference, files);
+    bundledReference = {
+      capture: refCapture,
+      ...(manifest.reference.fileName !== undefined
+        ? { fileName: manifest.reference.fileName }
+        : {}),
+      timeSlipSamples: manifest.reference.timeSlipSamples,
+    };
+  }
+
   return {
-    timestamps,
-    channels,
-    derivedChannels,
-    warnings: prov?.warnings ?? [],
-    metadata,
-    userEdits: manifest.userEdits ?? {},
+    ...primary,
     ...(annotations !== undefined ? { annotations } : {}),
+    ...(manifest.workspace !== undefined
+      ? { workspace: manifest.workspace }
+      : {}),
+    ...(bundledReference !== undefined ? { bundledReference } : {}),
   };
 }

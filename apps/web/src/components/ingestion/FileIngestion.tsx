@@ -31,6 +31,7 @@ import {
   SAMPLE_CAPTURE_FILE_NAME,
   SAMPLE_CAPTURE_URL,
 } from "../../sample/sampleCapture";
+import RecentCapturesStrip from "./RecentCapturesStrip";
 
 export { GITHUB_REPOSITORY_URL };
 
@@ -273,6 +274,7 @@ export default function FileIngestion({
               void ingestUrl(SAMPLE_CAPTURE_URL, SAMPLE_CAPTURE_FILE_NAME);
             }}
           />
+          {parseState !== "parsing" ? <RecentCapturesStrip /> : null}
         </>
       ) : (
         <>

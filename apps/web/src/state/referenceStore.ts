@@ -54,6 +54,14 @@ export interface ReferenceStoreState {
     buffer: ArrayBuffer,
     fileName: string,
   ) => Promise<void>;
+  /** Commits a pre-decoded & pre-resampled bundled Reference Capture atomically (`#290`). */
+  commitBundledReference: (
+    capture: ParsedCapture,
+    fileName: string,
+    lanes: Float32Array[],
+    refActiveChannels: string[],
+    timeSlipSamples: number,
+  ) => void;
   toggleRefChannel: (name: string) => void;
   setRefActiveChannels: (names: string[]) => void;
   clearError: () => void;
@@ -63,6 +71,30 @@ export interface ReferenceStoreState {
 
 /** Module-level monotonic ticket sequence, mirroring captureStore's. */
 let referenceSequence = 0;
+
+/**
+ * Rail-clips and Wasm-resamples every channel of `reference` onto `primary`'s
+ * trigger-relative time grid inside the parse worker (never on main thread).
+ */
+export async function resampleReferenceCapture(
+  primary: ParsedCapture,
+  reference: ParsedCapture,
+): Promise<Float32Array[]> {
+  return Promise.all(
+    reference.channels.map(async (channel, index) => {
+      const info = reference.metadata.channels[index];
+      const physical = info && !info.derived ? info : undefined;
+      const clipped = buildDisplayData(
+        channel.data,
+        channel.rawCounts,
+        physical?.windowMin,
+        physical?.windowMax,
+        channel.overloadFlags,
+      );
+      return resampleToGrid(reference.timestamps, clipped, primary.timestamps);
+    }),
+  );
+}
 
 function finiteExtentLane(
   lane: Float32Array,
@@ -138,24 +170,7 @@ export function createReferenceStore() {
         // Rail-clip (issue #106 semantics) then Wasm-resample each
         // physical channel onto File 1's trigger-relative time grid —
         // never on the main thread (issue #96 AC4).
-        const lanes = await Promise.all(
-          reference.channels.map(async (channel, index) => {
-            const info = reference.metadata.channels[index];
-            const physical = info && !info.derived ? info : undefined;
-            const clipped = buildDisplayData(
-              channel.data,
-              channel.rawCounts,
-              physical?.windowMin,
-              physical?.windowMax,
-              channel.overloadFlags,
-            );
-            return resampleToGrid(
-              reference.timestamps,
-              clipped,
-              primary.timestamps,
-            );
-          }),
-        );
+        const lanes = await resampleReferenceCapture(primary, reference);
         if (ticket !== referenceSequence) return; // superseded while resampling
         set({
           capture: reference,
@@ -198,6 +213,25 @@ export function createReferenceStore() {
           error: parsedError,
         });
       }
+    },
+
+    commitBundledReference: (
+      capture,
+      fileName,
+      lanes,
+      refActiveChannels,
+      timeSlipSamples,
+    ) => {
+      referenceSequence += 1;
+      set({
+        capture,
+        fileName,
+        lanes,
+        refActiveChannels: [...refActiveChannels],
+        parseState: "success",
+        error: null,
+        timeSlipSamples: Number.isFinite(timeSlipSamples) ? timeSlipSamples : 0,
+      });
     },
 
     toggleRefChannel: (name) =>

@@ -8,6 +8,7 @@ export interface OptionChip<T> {
 
 export function OptionChips<T extends string | boolean>(props: {
   label: string;
+  ariaLabel?: string;
   options: Array<OptionChip<T>>;
   value: T;
   onSelect: (value: T) => void;
@@ -22,7 +23,7 @@ export function OptionChips<T extends string | boolean>(props: {
       <div
         className="badge-setting-chips"
         role="group"
-        aria-label={props.label}
+        aria-label={props.ariaLabel ?? props.label}
       >
         {props.options.map((option) => (
           <button

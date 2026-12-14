@@ -2524,9 +2524,18 @@ body,
 /* Domain label width override for export popovers so multi-word
    labels fit on one line without wrapping */
 .png-export-domain,
-.csv-export-domain,
-.oswf-export-domain {
+.csv-export-domain {
   width: 86px;
+}
+
+.oswf-export-domain {
+  width: 100px;
+}
+
+.oswf-export-hint {
+  max-width: 390px;
+  line-height: 1.45;
+  color: #777777;
 }
 
 .badge-setting-chips {
@@ -3403,5 +3412,183 @@ body,
 
 .bookmark-btn--danger:hover {
   background: rgba(239, 68, 68, 0.25);
+  color: #ffffff;
+}
+
+/* Browser-local Recent Captures strip (issue #290) */
+.app-frame:has(.recent-captures-strip) .hero-dropzone {
+  margin: 20px auto 14px;
+  min-height: 280px;
+}
+
+.recent-captures-strip {
+  width: 90%;
+  max-width: 680px;
+  margin: 0 auto 28px;
+  border: 1px solid #222222;
+  border-radius: 10px;
+  background: #080808;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.recent-captures-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recent-captures-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.recent-captures-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cfcfcf;
+  letter-spacing: 0.01em;
+}
+
+.recent-captures-badge {
+  font-size: 0.68rem;
+  color: #707070;
+}
+
+.recent-captures-clear {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  font-family: inherit;
+  font-size: 0.72rem;
+  color: #7a7a7a;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+
+.recent-captures-clear:hover {
+  color: #ffffff;
+}
+
+.recent-captures-clear:focus-visible {
+  outline: 2px solid #00bfff;
+  outline-offset: 2px;
+  color: #ffffff;
+}
+
+.recent-captures-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 184px;
+  overflow-y: auto;
+}
+
+.recent-capture-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 7px;
+  background: #0d0d0d;
+  border: 1px solid #1c1c1c;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.recent-capture-item:hover {
+  border-color: #303030;
+  background: #121212;
+}
+
+.recent-capture-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  background: none;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.recent-capture-open:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.recent-capture-open:focus-visible {
+  outline: 2px solid #00bfff;
+  outline-offset: -2px;
+}
+
+.recent-capture-name {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: #e4e4e4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.recent-capture-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  color: #7d7d7d;
+  white-space: nowrap;
+}
+
+.recent-capture-pill {
+  color: #fcc603;
+}
+
+.recent-capture-remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: #6b6b6b;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.recent-capture-remove:hover {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.recent-capture-remove:focus-visible {
+  outline: 2px solid #00bfff;
+  outline-offset: -1px;
   color: #ffffff;
 }

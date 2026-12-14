@@ -75,7 +75,7 @@ export function useFileIngestion() {
         if (ticket !== useCaptureStore.getState().currentTicket()) {
           return;
         }
-        await ingestPrimary(buffer, file.name, ticket);
+        await ingestPrimary(buffer, file.name, ticket, { source: "file" });
         if (
           ticket === useCaptureStore.getState().currentTicket() &&
           useCaptureStore.getState().parseState === "success"
@@ -114,7 +114,7 @@ export function useFileIngestion() {
         if (ticket !== useCaptureStore.getState().currentTicket()) {
           return;
         }
-        await ingestPrimary(buffer, fileName, ticket);
+        await ingestPrimary(buffer, fileName, ticket, { source: "sample" });
         if (
           ticket === useCaptureStore.getState().currentTicket() &&
           useCaptureStore.getState().parseState === "success"

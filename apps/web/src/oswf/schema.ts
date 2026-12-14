@@ -8,11 +8,14 @@ import type {
   CaptureProvenance,
   CaptureScopeHints,
   CaptureUserEdits,
+  CaptureWorkspaceState,
   ChannelKind,
   OswfErrorCode,
   ParseWarningPayload,
   TimeAxisSpec,
 } from "../types/capture";
+import { sanitizeWorkspaceState } from "../capture/workspaceState";
+import { makeChannelId } from "../capture/channelCatalog";
 import { isParseErrorCode } from "../types/capture";
 import {
   BOOKMARKS_MAX_COUNT,
@@ -23,6 +26,7 @@ import {
 export const OSWF_FORMAT = "oswf";
 export const OSWF_SCHEMA_VERSION = "1.0.0";
 export const OSWF_SCHEMA_VERSION_ANNOTATIONS = "1.1.0";
+export const OSWF_SCHEMA_VERSION_WORKSPACE = "1.2.0";
 export const OSWF_SUPPORTED_MAJOR = 1;
 
 /** Normative untrusted-archive caps (`spec/oswf-v1.md` Section 6). */
@@ -137,6 +141,23 @@ export interface OswfManifestAnnotation extends Omit<CaptureBookmark, "time"> {
   time?: number;
 }
 
+export interface OswfManifestCapture {
+  capturedAt?: string | null;
+  title?: string;
+  timeAxis: OswfManifestTimeAxis;
+  scope?: CaptureScopeHints;
+}
+
+export interface OswfManifestReference {
+  fileName?: string;
+  timeSlipSamples: number;
+  capture: OswfManifestCapture;
+  channels: OswfManifestChannel[];
+  derivedChannels?: OswfManifestDerivedChannel[];
+  provenance?: OswfManifestProvenance;
+  userEdits?: CaptureUserEdits;
+}
+
 export interface OswfManifestV1 {
   format: "oswf";
   schemaVersion: string;
@@ -145,20 +166,15 @@ export interface OswfManifestV1 {
     name: string;
     version?: string;
   };
-  capture: {
-    capturedAt?: string | null;
-    title?: string;
-    timeAxis: OswfManifestTimeAxis;
-    scope?: CaptureScopeHints;
-  };
+  capture: OswfManifestCapture;
   channels: OswfManifestChannel[];
   derivedChannels?: OswfManifestDerivedChannel[];
   provenance?: OswfManifestProvenance;
   userEdits?: CaptureUserEdits;
   annotations?: OswfManifestAnnotation[];
-  // Forward-compatible reserved v1 namespaces (ignored in #378, implemented in #284/#285/#290).
-  workspace?: unknown;
-  reference?: unknown;
+  workspace?: CaptureWorkspaceState;
+  reference?: OswfManifestReference;
+  // Forward-compatible reserved v1 namespace (implemented in #284/#285).
   math?: unknown;
 }
 
@@ -884,6 +900,280 @@ function validateAnnotations(
   return validated;
 }
 
+function validateCaptureSection(
+  rawCapture: unknown,
+  prefix: string,
+): OswfManifestCapture {
+  if (!isPlainObject(rawCapture)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `${prefix}.capture must be an object.`,
+    );
+  }
+  const timeAxis = validateTimeAxis(rawCapture.timeAxis);
+  const scope = validateScopeHints(rawCapture.scope);
+
+  if (
+    rawCapture.capturedAt !== undefined &&
+    rawCapture.capturedAt !== null &&
+    typeof rawCapture.capturedAt !== "string"
+  ) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `${prefix}.capture.capturedAt must be a string or null.`,
+    );
+  }
+  if (rawCapture.title !== undefined && typeof rawCapture.title !== "string") {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `${prefix}.capture.title must be a string.`,
+    );
+  }
+
+  return {
+    ...(rawCapture.capturedAt !== undefined
+      ? { capturedAt: rawCapture.capturedAt }
+      : {}),
+    ...(rawCapture.title !== undefined ? { title: rawCapture.title } : {}),
+    timeAxis,
+    ...(scope !== undefined ? { scope } : {}),
+  };
+}
+
+function validateChannelLists(
+  rawChannels: unknown,
+  rawDerivedInput: unknown,
+  sampleCount: number,
+  prefix: string,
+  channelOffsetCount: number,
+): {
+  channels: OswfManifestChannel[];
+  derivedChannels?: OswfManifestDerivedChannel[];
+} {
+  if (!Array.isArray(rawChannels)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `${prefix}.channels must be an array.`,
+    );
+  }
+  if (rawDerivedInput !== undefined && !Array.isArray(rawDerivedInput)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `${prefix}.derivedChannels must be an array when present.`,
+    );
+  }
+
+  const rawDerived = (rawDerivedInput ?? []) as unknown[];
+  const totalChannels =
+    channelOffsetCount + rawChannels.length + rawDerived.length;
+  if (totalChannels > OSWF_MAX_CHANNELS) {
+    throw new OswfError(
+      "oswf_security_violation",
+      `Manifest channel count (${totalChannels}) exceeds cap of ${OSWF_MAX_CHANNELS}.`,
+      JSON.stringify({ totalChannels, maxChannels: OSWF_MAX_CHANNELS }),
+    );
+  }
+  if (rawChannels.length === 0 && rawDerived.length === 0) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      `${prefix} must declare at least one waveform channel.`,
+    );
+  }
+
+  const seenIds = new Set<string>();
+  const channels = rawChannels.map((ch, idx) =>
+    validateChannel(ch, idx, sampleCount, seenIds),
+  );
+  const derivedChannels =
+    rawDerivedInput !== undefined
+      ? rawDerived.map((d, idx) => validateDerivedChannel(d, idx))
+      : undefined;
+  return {
+    channels,
+    ...(derivedChannels !== undefined ? { derivedChannels } : {}),
+  };
+}
+
+function collectBodyStreamPaths(body: {
+  capture: OswfManifestCapture;
+  channels: OswfManifestChannel[];
+  derivedChannels?: OswfManifestDerivedChannel[];
+}): string[] {
+  const paths: string[] = [];
+  if (body.capture.timeAxis.kind === "explicit") {
+    paths.push(body.capture.timeAxis.stream);
+  }
+  for (const ch of body.channels) {
+    paths.push(ch.dataStream);
+    if (ch.overloadStream) paths.push(ch.overloadStream);
+  }
+  for (const d of body.derivedChannels ?? []) {
+    paths.push(d.dataStream);
+  }
+  return paths;
+}
+
+function validateReference(
+  raw: unknown,
+  primaryChannelCount: number,
+  primaryStreamPaths: ReadonlySet<string>,
+): OswfManifestReference | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.reference must be an object when present.",
+    );
+  }
+  if (raw.workspace !== undefined || raw.reference !== undefined) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.reference must not contain nested workspace or reference sections.",
+    );
+  }
+  if (raw.fileName !== undefined && typeof raw.fileName !== "string") {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.reference.fileName must be a string when present.",
+    );
+  }
+  const timeSlipSamples =
+    raw.timeSlipSamples !== undefined
+      ? assertFiniteNumber(raw.timeSlipSamples, "reference.timeSlipSamples")
+      : 0;
+
+  const capture = validateCaptureSection(raw.capture, "manifest.reference");
+  const { channels, derivedChannels } = validateChannelLists(
+    raw.channels,
+    raw.derivedChannels,
+    capture.timeAxis.sampleCount,
+    "manifest.reference",
+    primaryChannelCount,
+  );
+  for (const streamPath of collectBodyStreamPaths({
+    capture,
+    channels,
+    derivedChannels,
+  })) {
+    if (primaryStreamPaths.has(streamPath)) {
+      throw new OswfError(
+        "oswf_invalid_manifest",
+        `Reference stream path "${streamPath}" collides with a primary stream path.`,
+        JSON.stringify({ streamPath }),
+      );
+    }
+  }
+
+  const provenance = validateProvenance(raw.provenance);
+  const userEdits = validateUserEdits(raw.userEdits);
+
+  return {
+    ...(typeof raw.fileName === "string" && raw.fileName.trim() !== ""
+      ? { fileName: raw.fileName }
+      : {}),
+    timeSlipSamples,
+    capture,
+    channels,
+    ...(derivedChannels !== undefined ? { derivedChannels } : {}),
+    ...(provenance !== undefined ? { provenance } : {}),
+    ...(userEdits !== undefined ? { userEdits } : {}),
+  };
+}
+
+function validateWorkspace(
+  raw: unknown,
+  channels: readonly OswfManifestChannel[],
+  referenceChannels: readonly OswfManifestChannel[] | undefined,
+  sampleCount: number,
+): CaptureWorkspaceState | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace must be an object when present.",
+    );
+  }
+  if (raw.viewport !== undefined && !isPlainObject(raw.viewport)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.viewport must be an object when present.",
+    );
+  }
+  if (raw.activeChannels !== undefined && !Array.isArray(raw.activeChannels)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.activeChannels must be an array when present.",
+    );
+  }
+  if (
+    raw.refActiveChannels !== undefined &&
+    !Array.isArray(raw.refActiveChannels)
+  ) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.refActiveChannels must be an array when present.",
+    );
+  }
+  if (
+    raw.selectedChannel !== undefined &&
+    raw.selectedChannel !== null &&
+    typeof raw.selectedChannel !== "string"
+  ) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.selectedChannel must be a string or null.",
+    );
+  }
+  if (raw.solo !== undefined && raw.solo !== null && !isPlainObject(raw.solo)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.solo must be an object or null.",
+    );
+  }
+  if (raw.stackMode !== undefined && typeof raw.stackMode !== "boolean") {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.stackMode must be a boolean when present.",
+    );
+  }
+  if (raw.laneWeights !== undefined && !isPlainObject(raw.laneWeights)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.laneWeights must be an object when present.",
+    );
+  }
+  if (
+    raw.channelTransforms !== undefined &&
+    !isPlainObject(raw.channelTransforms)
+  ) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.channelTransforms must be an object when present.",
+    );
+  }
+  if (raw.cursors !== undefined && !isPlainObject(raw.cursors)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.cursors must be an object when present.",
+    );
+  }
+  if (raw.measurements !== undefined && !isPlainObject(raw.measurements)) {
+    throw new OswfError(
+      "oswf_invalid_manifest",
+      "manifest.workspace.measurements must be an object when present.",
+    );
+  }
+
+  return sanitizeWorkspaceState(raw, {
+    primaryChannels: channels.map((ch) => ch.name),
+    referenceChannels: referenceChannels?.map((ch) =>
+      makeChannelId("reference", ch.name),
+    ),
+    sampleCount,
+    allowChannelInvert: false,
+  });
+}
+
 /** Validates an untrusted JSON object against the `.oswf` v1 schema. */
 export function validateManifest(raw: unknown): OswfManifestV1 {
   if (!isPlainObject(raw)) {
@@ -901,82 +1191,35 @@ export function validateManifest(raw: unknown): OswfManifestV1 {
   }
   parseSchemaVersion(raw.schemaVersion);
 
-  if (!isPlainObject(raw.capture)) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "manifest.capture must be an object.",
-    );
-  }
-  const timeAxis = validateTimeAxis(raw.capture.timeAxis);
-  const scope = validateScopeHints(raw.capture.scope);
-
-  if (
-    raw.capture.capturedAt !== undefined &&
-    raw.capture.capturedAt !== null &&
-    typeof raw.capture.capturedAt !== "string"
-  ) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "manifest.capture.capturedAt must be a string or null.",
-    );
-  }
-  if (
-    raw.capture.title !== undefined &&
-    typeof raw.capture.title !== "string"
-  ) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "manifest.capture.title must be a string.",
-    );
-  }
-
-  if (!Array.isArray(raw.channels)) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "manifest.channels must be an array.",
-    );
-  }
-  if (
-    raw.derivedChannels !== undefined &&
-    !Array.isArray(raw.derivedChannels)
-  ) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "manifest.derivedChannels must be an array when present.",
-    );
-  }
-
-  const rawDerived = (raw.derivedChannels ?? []) as unknown[];
-  const totalChannels = raw.channels.length + rawDerived.length;
-  if (totalChannels > OSWF_MAX_CHANNELS) {
-    throw new OswfError(
-      "oswf_security_violation",
-      `Manifest channel count (${totalChannels}) exceeds cap of ${OSWF_MAX_CHANNELS}.`,
-      JSON.stringify({ totalChannels, maxChannels: OSWF_MAX_CHANNELS }),
-    );
-  }
-  if (raw.channels.length === 0 && rawDerived.length === 0) {
-    throw new OswfError(
-      "oswf_invalid_manifest",
-      "Archive must declare at least one waveform channel.",
-    );
-  }
-
-  const seenIds = new Set<string>();
-  const channels = raw.channels.map((ch, idx) =>
-    validateChannel(ch, idx, timeAxis.sampleCount, seenIds),
+  const capture = validateCaptureSection(raw.capture, "manifest");
+  const { channels, derivedChannels } = validateChannelLists(
+    raw.channels,
+    raw.derivedChannels,
+    capture.timeAxis.sampleCount,
+    "manifest",
+    0,
   );
-  const derivedChannels =
-    raw.derivedChannels !== undefined
-      ? rawDerived.map((d, idx) => validateDerivedChannel(d, idx))
-      : undefined;
+  const primaryStreamPaths = new Set(
+    collectBodyStreamPaths({ capture, channels, derivedChannels }),
+  );
 
   const provenance = validateProvenance(raw.provenance);
   const userEdits = validateUserEdits(raw.userEdits);
   const annotations = validateAnnotations(
     raw.annotations,
-    timeAxis.sampleCount,
+    capture.timeAxis.sampleCount,
     channels,
+  );
+  const reference = validateReference(
+    raw.reference,
+    channels.length + (derivedChannels?.length ?? 0),
+    primaryStreamPaths,
+  );
+  const workspace = validateWorkspace(
+    raw.workspace,
+    channels,
+    reference?.channels,
+    capture.timeAxis.sampleCount,
   );
 
   let generator: OswfManifestV1["generator"];
@@ -994,21 +1237,14 @@ export function validateManifest(raw: unknown): OswfManifestV1 {
     schemaVersion: raw.schemaVersion as string,
     ...(typeof raw.createdAt === "string" ? { createdAt: raw.createdAt } : {}),
     ...(generator ? { generator } : {}),
-    capture: {
-      ...(raw.capture.capturedAt !== undefined
-        ? { capturedAt: raw.capture.capturedAt }
-        : {}),
-      ...(raw.capture.title !== undefined ? { title: raw.capture.title } : {}),
-      timeAxis,
-      ...(scope !== undefined ? { scope } : {}),
-    },
+    capture,
     channels,
     ...(derivedChannels !== undefined ? { derivedChannels } : {}),
     ...(provenance !== undefined ? { provenance } : {}),
     ...(userEdits !== undefined ? { userEdits } : {}),
     ...(annotations !== undefined ? { annotations } : {}),
-    ...(raw.workspace !== undefined ? { workspace: raw.workspace } : {}),
-    ...(raw.reference !== undefined ? { reference: raw.reference } : {}),
+    ...(workspace !== undefined ? { workspace } : {}),
+    ...(reference !== undefined ? { reference } : {}),
     ...(raw.math !== undefined ? { math: raw.math } : {}),
   };
 }

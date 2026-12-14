@@ -444,15 +444,508 @@ describe("Save .oswf & worker round-trip (browser)", () => {
     const resavedManifest = JSON.parse(
       new TextDecoder().decode(resavedFiles.get("manifest.json")!),
     );
-    expect(resavedManifest.schemaVersion).toBe("1.0.0");
+    expect(resavedManifest.schemaVersion).toBe("1.2.0");
+    expect(resavedManifest.workspace).toBeDefined();
     expect(resavedManifest.annotations).toBeUndefined();
+
+    // Switching to Data only emits 1.0.0 without workspace or annotations
+    await page.getByTestId("save-oswf-options-button").click();
+    await page.getByTestId("oswf-workspace-data-only").click();
+    await page.getByTestId("save-oswf-button").click();
+    await vi.waitFor(() => {
+      expect(capturedBlobs.length).toBe(2);
+    });
+    const dataOnlyBytes = await capturedBlobs[1]!.blob.arrayBuffer();
+    const dataOnlyFiles = await readZip(dataOnlyBytes);
+    const dataOnlyManifest = JSON.parse(
+      new TextDecoder().decode(dataOnlyFiles.get("manifest.json")!),
+    );
+    expect(dataOnlyManifest.schemaVersion).toBe("1.0.0");
+    expect(dataOnlyManifest.workspace).toBeUndefined();
+    expect(dataOnlyManifest.annotations).toBeUndefined();
 
     await act(async () => {
       await CaptureSession.ingestPrimary(
-        resavedBytes.slice(0),
+        dataOnlyBytes.slice(0),
         "resaved-empty.oswf",
       );
     });
     expect(useBookmarksStore.getState().bookmarks).toHaveLength(0);
+  });
+});
+
+describe("SaveOswfButton #290 workspace, comparison bundling & AC4 isolation (browser)", () => {
+  async function loadMods() {
+    const [
+      reactDomMod,
+      viewportMod,
+      displayMod,
+      namesMod,
+      cursorMod,
+      cursorDisplayMod,
+      measurementsMod,
+      bookmarksMod,
+      refMod,
+      captureMod,
+      sessionMod,
+      oswfExportMod,
+      themeMod,
+      paletteMod,
+      readoutMod,
+      csvMod,
+      pngMod,
+      laneMod,
+      popoverMod,
+      encodeMod,
+      zipMod,
+      localSessionMod,
+      bannerMod,
+      toolbarMod,
+      oscMod,
+      popoverUiMod,
+    ] = await Promise.all([
+      import("react-dom/client"),
+      import("../../state/viewportStore"),
+      import("../../state/channelDisplayStore"),
+      import("../../state/channelNamesStore"),
+      import("../../state/cursorStore"),
+      import("../../state/cursorDisplayStore"),
+      import("../../state/measurementsStore"),
+      import("../../state/bookmarksStore"),
+      import("../../state/referenceStore"),
+      import("../../state/captureStore"),
+      import("../../state/captureSession"),
+      import("../../state/oswfExportStore"),
+      import("../../state/themeStore"),
+      import("../../state/paletteStore"),
+      import("../../state/readoutCardStore"),
+      import("../../state/csvExportStore"),
+      import("../../state/pngExportStore"),
+      import("../../state/laneLayoutStore"),
+      import("../toolbar/badgeConfig/anchoredPopover"),
+      import("../../oswf/encode"),
+      import("../../oswf/zip"),
+      import("../../state/localSessionStore"),
+      import("../banner/MetadataBanner"),
+      import("../toolbar/WaveformToolbar"),
+      import("../canvas/Oscilloscope"),
+      import("../../index.css"),
+    ]);
+    return {
+      ...reactDomMod,
+      ...viewportMod,
+      ...displayMod,
+      ...namesMod,
+      ...cursorMod,
+      ...cursorDisplayMod,
+      ...measurementsMod,
+      ...bookmarksMod,
+      ...refMod,
+      ...captureMod,
+      ...sessionMod,
+      ...oswfExportMod,
+      ...themeMod,
+      ...paletteMod,
+      ...readoutMod,
+      ...csvMod,
+      ...pngMod,
+      ...laneMod,
+      ...popoverMod,
+      ...encodeMod,
+      ...zipMod,
+      ...localSessionMod,
+      MetadataBanner: bannerMod.default,
+      WaveformToolbar: toolbarMod.default,
+      Oscilloscope: oscMod.default,
+      popoverUiMod,
+    };
+  }
+
+  function buildCapturePayload(prefix: string, samples = 32, dt = 0.001) {
+    const timestamps = Float32Array.from({ length: samples }, (_, i) => i * dt);
+    const channelNames = ["A", "B", "C", "D"] as const;
+    const channels = channelNames.map((name, idx) => ({
+      id: name,
+      name,
+      label: `Input ${name}`,
+      derived: false,
+      kind: "analog" as const,
+      data: Float32Array.from(
+        { length: samples },
+        (_, i) => Math.sin(i * 0.25 + idx) * (idx + 1),
+      ),
+    }));
+    return {
+      timestamps,
+      channels,
+      derivedChannels: [],
+      warnings: [],
+      metadata: {
+        capturedAt: `2026-12-14T12:00:0${prefix.length % 10}Z`,
+        timeAxis: {
+          kind: "uniform" as const,
+          t0: 0,
+          dt,
+          sampleCount: samples,
+          unit: "s" as const,
+        },
+        samples,
+        deltaT: dt,
+        channels: channels.map((ch) => ({
+          id: ch.id,
+          name: ch.name,
+          label: ch.label,
+          derived: false,
+          kind: "analog" as const,
+          samples,
+          deltaT: dt,
+          unit: "V",
+        })),
+        provenance: {
+          sourceFormat: "fluke-fvf" as const,
+          originalFileName: `${prefix}.fvf`,
+        },
+      },
+    };
+  }
+
+  let cleanupHost: (() => Promise<void>) | null = null;
+
+  afterEach(async () => {
+    if (cleanupHost) {
+      await cleanupHost();
+      cleanupHost = null;
+    }
+    vi.restoreAllMocks();
+    const m = await loadMods();
+    m.CaptureSession.resetSession();
+    m.useThemeStore.getState().setTheme("dark");
+    m.usePaletteStore.getState().resetPalette();
+    m.useReadoutCardStore.getState().reset();
+    m.useCsvExportStore.getState().reset();
+    m.useCursorDisplayStore.getState().reset();
+    m.useMeasurementsStore.getState().reset();
+    await m.clearAllRecentCaptures();
+    localStorage.clear();
+  });
+
+  async function setupHarness() {
+    const m = await loadMods();
+    await m.clearAllRecentCaptures();
+    localStorage.clear();
+    m.CaptureSession.resetSession();
+
+    const downloaded: Array<{ blob: Blob; download: string }> = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((obj) => {
+      if (obj instanceof Blob) {
+        downloaded.push({ blob: obj, download: "" });
+      }
+      return `blob:test-oswf-${downloaded.length}`;
+    });
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      const last = downloaded[downloaded.length - 1];
+      if (last) last.download = this.download;
+    });
+
+    const host = document.createElement("div");
+    host.style.width = "1280px";
+    host.style.height = "800px";
+    host.style.display = "flex";
+    host.style.flexDirection = "column";
+    document.body.appendChild(host);
+    const root = m.createRoot(host);
+
+    const HarnessShell = () => {
+      const capture = m.useCaptureStore((s) => s.capture);
+      const fileName = m.useCaptureStore((s) => s.fileName);
+      if (!capture) return null;
+      return (
+        <div
+          style={{
+            width: "1280px",
+            height: "800px",
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+          }}
+        >
+          <m.MetadataBanner
+            capture={capture}
+            fileName={fileName}
+            onOpenFile={() => {}}
+            onCompareFile={() => {}}
+            onReturnToLanding={m.CaptureSession.returnToLanding}
+          />
+          <m.WaveformToolbar />
+          <m.Oscilloscope />
+        </div>
+      );
+    };
+
+    const mountApp = async () => {
+      await act(async () => {
+        root.render(<HarnessShell />);
+      });
+      await act(async () => {
+        await new Promise((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(r)),
+        );
+        await new Promise((r) => setTimeout(r, 120));
+      });
+    };
+
+    cleanupHost = async () => {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    };
+
+    return { m, downloaded, mountApp };
+  }
+
+  it("defaults Include View & cursors ON, hides Dataset until Compare is active, and supports Primary only", async () => {
+    const { m, downloaded, mountApp } = await setupHarness();
+    const oswfBuf = await m.encodeOswf(buildCapturePayload("single"), {});
+    await act(async () => {
+      await m.CaptureSession.ingestPrimary(oswfBuf, "single.oswf");
+    });
+    await mountApp();
+
+    await page.getByTestId("save-oswf-options-button").click();
+    await expect
+      .element(page.getByTestId("oswf-workspace-include"))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByTestId("oswf-workspace-data-only"))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(
+      document.querySelector('[data-testid="oswf-ref-with-comparison"]'),
+    ).toBeNull();
+
+    // Load a File 2 Reference capture
+    const refBuf = await m.encodeOswf(buildCapturePayload("refcap"), {});
+    await act(async () => {
+      await m.CaptureSession.ingestReference(refBuf, "refcap.oswf");
+    });
+
+    await expect
+      .element(page.getByTestId("oswf-ref-with-comparison"))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByTestId("oswf-ref-primary-only"))
+      .toHaveAttribute("aria-pressed", "false");
+
+    // Select Primary only while keeping Include View & cursors ON
+    await page.getByTestId("oswf-ref-primary-only").click();
+    await page.getByTestId("save-oswf-button").click();
+    await vi.waitFor(() => {
+      expect(downloaded.length).toBe(1);
+    });
+    const zipMap = await m.readZip(await downloaded[0]!.blob.arrayBuffer());
+    const manifest = JSON.parse(
+      new TextDecoder().decode(zipMap.get("manifest.json")!),
+    );
+    expect(manifest.schemaVersion).toBe("1.2.0");
+    expect(manifest.workspace).toBeDefined();
+    expect(manifest.reference).toBeUndefined();
+  });
+
+  it("round-trips workspace + comparison capture + Δt in 1.2.0 and restores atomically", async () => {
+    const { m, downloaded, mountApp } = await setupHarness();
+    const primBuf = await m.encodeOswf(buildCapturePayload("main-rt", 40), {});
+    const refBuf = await m.encodeOswf(buildCapturePayload("ref-rt", 40), {});
+    await act(async () => {
+      await m.CaptureSession.ingestPrimary(primBuf, "main-rt.oswf");
+      await m.CaptureSession.ingestReference(refBuf, "ref-rt.oswf");
+    });
+    await mountApp();
+
+    await act(async () => {
+      m.useViewportStore.getState().setActiveChannels(["A", "C"]);
+      m.useViewportStore.getState().setSelectedChannel("C");
+      m.useChannelDisplayStore.getState().setStackMode(false);
+      m.useChannelDisplayStore.getState().setYScale("C", 200);
+      m.useChannelDisplayStore.getState().setOffset("C", 0.5);
+      m.useChannelNamesStore.getState().setName("Ref-A", "Baseline Bus");
+      m.useReferenceStore.getState().setTimeSlip(4);
+      m.useCursorStore.getState().setCursorActive("C1", true, 40);
+      m.useCursorStore.getState().setCursorActive("C2", true, 40);
+      m.useCursorStore.getState().setCursorSample("C1", 6, 40);
+      m.useCursorStore.getState().setCursorSample("C2", 22, 40);
+      m.useCursorDisplayStore.getState().setDeltaLocked(true);
+      m.useCursorDisplayStore.getState().setTimeUnit("ms");
+      m.useCursorDisplayStore.getState().setFindFeature("C2", "peak");
+      m.useMeasurementsStore
+        .getState()
+        .applyWorkspaceConfig(
+          { open: true, gatingMode: "full", showStats: true },
+          { persistOpen: false },
+        );
+      m.useBookmarksStore.getState().addBookmark({
+        sampleIndex: 10,
+        time: 0.01,
+        label: "Ring peak",
+        channelId: "C",
+      });
+    });
+
+    await page.getByTestId("save-oswf-button").click();
+    await vi.waitFor(() => {
+      expect(downloaded.length).toBe(1);
+    });
+    const savedBytes = await downloaded[0]!.blob.arrayBuffer();
+    const files = await m.readZip(savedBytes);
+    const manifest = JSON.parse(
+      new TextDecoder().decode(files.get("manifest.json")!),
+    );
+    expect(manifest.schemaVersion).toBe("1.2.0");
+    expect(manifest.reference.timeSlipSamples).toBe(4);
+    expect(manifest.workspace.stackMode).toBe(false);
+    expect(manifest.workspace.cursors.deltaLocked).toBe(true);
+    expect(manifest.workspace.measurements).toEqual({
+      open: true,
+      gatingMode: "full",
+      showStats: true,
+    });
+
+    // Reset session completely and reopen the saved 1.2.0 .oswf
+    await act(async () => {
+      m.CaptureSession.resetSession();
+      m.useCursorDisplayStore.getState().reset();
+      m.useMeasurementsStore.getState().reset();
+    });
+    await act(async () => {
+      await m.CaptureSession.ingestPrimary(
+        savedBytes.slice(0),
+        "saved-workspace.oswf",
+      );
+    });
+    await vi.waitFor(() => {
+      expect(m.useCaptureStore.getState().parseState).toBe("success");
+    });
+
+    expect(m.useViewportStore.getState().activeChannels).toEqual(["A", "C"]);
+    expect(m.useViewportStore.getState().selectedChannel).toBe("C");
+    expect(m.useChannelDisplayStore.getState().stackMode).toBe(false);
+    expect(m.useChannelDisplayStore.getState().keyConfigs.C).toEqual({
+      yScalePercent: 200,
+      offset: 0.5,
+    });
+    expect(m.useReferenceStore.getState().timeSlipSamples).toBe(4);
+    expect(m.useChannelNamesStore.getState().names["Ref-A"]).toBe(
+      "Baseline Bus",
+    );
+    expect(m.useCursorStore.getState().c1SampleIndex).toBe(6);
+    expect(m.useCursorStore.getState().c2SampleIndex).toBe(22);
+    expect(m.useCursorDisplayStore.getState().deltaLocked).toBe(true);
+    expect(m.useCursorDisplayStore.getState().timeUnit).toBe("ms");
+    expect(m.useCursorDisplayStore.getState().findFeatures.C2).toBe("peak");
+    expect(m.useMeasurementsStore.getState().isOpen).toBe(true);
+    expect(m.useMeasurementsStore.getState().gatingMode).toBe("full");
+    expect(m.useMeasurementsStore.getState().showStats).toBe(true);
+    expect(m.useBookmarksStore.getState().bookmarks).toHaveLength(1);
+    expect(m.useBookmarksStore.getState().bookmarks[0]?.label).toBe(
+      "Ring peak",
+    );
+  });
+
+  it("opens Data-only .oswf at default fit and preserves device-local preferences (AC4)", async () => {
+    const { m, downloaded, mountApp } = await setupHarness();
+    // Set non-default device-local preferences
+    m.useThemeStore.getState().setTheme("light");
+    m.usePaletteStore.getState().setCustomColor("B", "#abcdef");
+    m.useReadoutCardStore.getState().setCollapsed(true);
+    m.useCsvExportStore.getState().setDelimiter("semicolon");
+    m.usePngExportStore.getState().setBackground("transparent");
+    m.useCursorDisplayStore.getState().setTimeUnit("µs");
+    m.useMeasurementsStore.getState().setOpen(false);
+    const savedCursorJson = localStorage.getItem(m.CURSOR_DISPLAY_STORAGE_KEY);
+    const savedMeasOpen = localStorage.getItem(m.MEASUREMENTS_STORAGE_KEY);
+
+    const srcBuf = await m.encodeOswf(buildCapturePayload("src-cap", 32), {});
+    await act(async () => {
+      await m.CaptureSession.ingestPrimary(srcBuf, "src-cap.oswf");
+    });
+    await mountApp();
+
+    // Verify opening an .oswf with workspace does not mutate device-local prefs/storage
+    const wsBuf = await m.encodeOswf(
+      buildCapturePayload("ws-ac4", 32),
+      {},
+      {
+        workspace: {
+          activeChannels: ["A", "D"],
+          cursors: {
+            c1Active: true,
+            c2Active: false,
+            selectedCursor: "C1",
+            c1SampleIndex: 5,
+            c2SampleIndex: 10,
+            y1Active: false,
+            y2Active: false,
+            selectedYCursor: null,
+            y1Value: null,
+            y2Value: null,
+            boundChannel: "A",
+            deltaLocked: true,
+            bindings: { C1: "A", C2: "all" },
+            timeUnit: "ns",
+            frequencyUnit: "MHz",
+            voltageUnit: "dBV",
+            lineStyles: { C1: "dotted", C2: "solid" },
+            findFeatures: { C1: "falling", C2: "rising" },
+          },
+          measurements: { open: true, gatingMode: "full", showStats: true },
+        },
+      },
+    );
+    await act(async () => {
+      await m.CaptureSession.ingestPrimary(wsBuf, "ws-ac4.oswf");
+    });
+
+    expect(m.useThemeStore.getState().theme).toBe("light");
+    expect(m.usePaletteStore.getState().customColors.B).toBe("#abcdef");
+    expect(m.useReadoutCardStore.getState().collapsed).toBe(true);
+    expect(m.useCsvExportStore.getState().settings.delimiter).toBe("semicolon");
+    expect(m.usePngExportStore.getState().settings.background).toBe(
+      "transparent",
+    );
+    expect(localStorage.getItem(m.CURSOR_DISPLAY_STORAGE_KEY)).toBe(
+      savedCursorJson,
+    );
+    expect(localStorage.getItem(m.MEASUREMENTS_STORAGE_KEY)).toBe(
+      savedMeasOpen,
+    );
+
+    // Save as Data only -> reopens with all channels active at default fit
+    await page.getByTestId("save-oswf-options-button").click();
+    await page.getByTestId("oswf-workspace-data-only").click();
+    await page.getByTestId("save-oswf-button").click();
+    await vi.waitFor(() => {
+      expect(downloaded.length).toBe(1);
+    });
+    const dataOnlyBytes = await downloaded[0]!.blob.arrayBuffer();
+    const files = await m.readZip(dataOnlyBytes);
+    const manifest = JSON.parse(
+      new TextDecoder().decode(files.get("manifest.json")!),
+    );
+    expect(manifest.schemaVersion).toBe("1.0.0");
+    expect(manifest.workspace).toBeUndefined();
+
+    await act(async () => {
+      await m.CaptureSession.ingestPrimary(dataOnlyBytes, "data-only.oswf");
+    });
+    expect(m.useViewportStore.getState().activeChannels).toEqual([
+      "A",
+      "B",
+      "C",
+      "D",
+    ]);
+    expect(m.useCursorDisplayStore.getState().timeUnit).toBe("µs");
+    expect(m.useMeasurementsStore.getState().isOpen).toBe(false);
   });
 });

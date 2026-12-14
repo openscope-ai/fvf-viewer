@@ -73,6 +73,12 @@ export interface LaneLayoutState {
   setWeights: (patch: Partial<Record<ChannelKey, number>>) => void;
   /** Drops the given keys' weights (comparison teardown drops Ref lanes). */
   dropKeys: (keys: ChannelKey[]) => void;
+  /** Atomically replaces active lane weights with optional storage persistence (`#290`). */
+  applyWorkspaceWeights: (
+    fileKey: string | null,
+    weights: Readonly<Record<string, number>>,
+    persistToStorage: boolean,
+  ) => void;
   /** Double-click equalize: back to default weights everywhere. */
   equalize: () => void;
 }
@@ -130,6 +136,23 @@ export function createLaneLayoutStore() {
           return { weights };
         });
         persistActive();
+      },
+      applyWorkspaceWeights: (fileKey, rawWeights, persistToStorage) => {
+        const clean: Partial<Record<ChannelKey, number>> = {};
+        for (const [key, value] of Object.entries(rawWeights)) {
+          if (
+            isChannelKey(key) &&
+            typeof value === "number" &&
+            Number.isFinite(value) &&
+            value > 0
+          ) {
+            clean[key] = value;
+          }
+        }
+        set(() => ({ fileKey, weights: clean }));
+        if (persistToStorage && fileKey) {
+          persistActive();
+        }
       },
       equalize: () => {
         set(() => ({ weights: {} }));

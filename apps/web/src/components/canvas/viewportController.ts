@@ -15,6 +15,7 @@
 import uPlot from "uplot";
 import type { AlignedData, Options } from "uplot";
 import type { CaptureBookmark, ParsedCapture } from "../../types/capture";
+import type { WorkspaceBounds } from "../../capture/workspaceState";
 import { resolveBookmarkTime } from "../../capture/bookmarks";
 import type { ChannelTag } from "../../state/viewportStore";
 import { useViewportStore } from "../../state/viewportStore";
@@ -340,6 +341,41 @@ export function resolveActiveIndex(
   return firstVisible >= 0 ? firstVisible : 0;
 }
 
+function collectUnstackedChannelBounds(
+  instance: uPlot,
+  capture: ParsedCapture,
+  preStack: ReadonlyMap<string, Bounds>,
+  referenceLaneCount: number,
+): Record<string, WorkspaceBounds> {
+  const catalog = getChannelCatalog(capture, { referenceLaneCount });
+  const out: Record<string, WorkspaceBounds> = {};
+  for (const ch of catalog.channels) {
+    const key = ch.displayKey ?? ch.id;
+    const pre = preStack.get(ch.scaleKey);
+    if (
+      pre &&
+      Number.isFinite(pre.min) &&
+      Number.isFinite(pre.max) &&
+      pre.min < pre.max
+    ) {
+      out[key] = { min: pre.min, max: pre.max };
+      continue;
+    }
+    const scale = instance.scales[ch.scaleKey];
+    if (
+      scale &&
+      scale.min != null &&
+      scale.max != null &&
+      Number.isFinite(scale.min) &&
+      Number.isFinite(scale.max) &&
+      scale.min < scale.max
+    ) {
+      out[key] = { min: scale.min, max: scale.max };
+    }
+  }
+  return out;
+}
+
 export function applyFitBounds(
   instance: uPlot,
   capture: ParsedCapture,
@@ -443,6 +479,19 @@ export function applyFitBounds(
       (selectedIndex >= 0 ? fit.channels[selectedIndex]?.max : null) ??
       null,
   });
+  const unstackedMap: Record<string, WorkspaceBounds> = {};
+  catalog.channels.forEach((ch) => {
+    const b = unstackedBounds.get(ch.scaleKey);
+    if (
+      b &&
+      Number.isFinite(b.min) &&
+      Number.isFinite(b.max) &&
+      b.min < b.max
+    ) {
+      unstackedMap[ch.displayKey ?? ch.id] = { min: b.min, max: b.max };
+    }
+  });
+  useViewportStore.getState().setChannelYBounds(unstackedMap);
 }
 
 function tripleEquals(
@@ -638,8 +687,28 @@ export class ViewportController {
         : null;
     this.preservedView = null;
 
-    const mountXMin = preserved ? preserved.xMin : initialFit.xMin;
-    const mountXMax = preserved ? preserved.xMax : initialFit.xMax;
+    const restoredViewport = !preserved
+      ? useViewportStore.getState().consumePendingInitialViewport()
+      : null;
+
+    const validRestoredX =
+      restoredViewport?.x &&
+      Number.isFinite(restoredViewport.x.min) &&
+      Number.isFinite(restoredViewport.x.max) &&
+      restoredViewport.x.min < restoredViewport.x.max
+        ? restoredViewport.x
+        : null;
+
+    const mountXMin = preserved
+      ? preserved.xMin
+      : validRestoredX
+        ? validRestoredX.min
+        : initialFit.xMin;
+    const mountXMax = preserved
+      ? preserved.xMax
+      : validRestoredX
+        ? validRestoredX.max
+        : initialFit.xMax;
 
     const timeAxis = createTimeAxisAdapter();
     timeAxis.sync({
@@ -667,6 +736,23 @@ export class ViewportController {
             return;
           }
         }
+        const restoredY =
+          !preserved && restoredViewport?.y
+            ? (restoredViewport.y[ch.displayKey ?? ch.id] ??
+              restoredViewport.y[ch.id])
+            : undefined;
+        if (
+          restoredY &&
+          Number.isFinite(restoredY.min) &&
+          Number.isFinite(restoredY.max) &&
+          restoredY.min < restoredY.max
+        ) {
+          unstackedBounds.set(ch.scaleKey, {
+            min: restoredY.min,
+            max: restoredY.max,
+          });
+          return;
+        }
         const rawBounds = initialFit.channels[ch.slotIndex] ?? {
           min: -1,
           max: 1,
@@ -681,6 +767,23 @@ export class ViewportController {
           ),
         );
       } else {
+        const restoredY =
+          !preserved && restoredViewport?.y
+            ? (restoredViewport.y[ch.displayKey ?? ch.id] ??
+              restoredViewport.y[ch.id])
+            : undefined;
+        if (
+          restoredY &&
+          Number.isFinite(restoredY.min) &&
+          Number.isFinite(restoredY.max) &&
+          restoredY.min < restoredY.max
+        ) {
+          unstackedBounds.set(ch.scaleKey, {
+            min: restoredY.min,
+            max: restoredY.max,
+          });
+          return;
+        }
         const lane = mountRefLanes[ch.slotIndex];
         const rawBounds = lane ? refLaneFitBounds(lane) : { min: -1, max: 1 };
         unstackedBounds.set(
@@ -769,6 +872,16 @@ export class ViewportController {
       const xMin = u.scales.x?.min ?? null;
       const xMax = u.scales.x?.max ?? null;
       useViewportStore.getState().setBounds({ xMin, xMax, yMin, yMax });
+      useViewportStore
+        .getState()
+        .setChannelYBounds(
+          collectUnstackedChannelBounds(
+            u,
+            capture,
+            this.preStack,
+            useReferenceStore.getState().lanes?.length ?? 0,
+          ),
+        );
     };
 
     const mountSelectedScaleKey =
@@ -870,7 +983,7 @@ export class ViewportController {
       }
     });
 
-    if (!preserved) {
+    if (!preserved && !restoredViewport) {
       applyFitBounds(
         instance,
         capture,
@@ -883,7 +996,13 @@ export class ViewportController {
         useZoomHistoryStore.getState().push(initialSnapshot);
       }
     } else {
-      syncChartAdapters(instance, getLiveRenderState(capture), this.adapters);
+      syncChartAdapters(
+        instance,
+        getLiveRenderState(capture, {
+          referenceLaneCount: mountRefLanes.length,
+        }),
+        this.adapters,
+      );
       const curSelected = useViewportStore.getState().selectedChannel;
       const selectedIdx = curSelected
         ? capture.channels.findIndex(
@@ -898,6 +1017,22 @@ export class ViewportController {
         yMin: selectedScale?.min ?? null,
         yMax: selectedScale?.max ?? null,
       });
+      useViewportStore
+        .getState()
+        .setChannelYBounds(
+          collectUnstackedChannelBounds(
+            instance,
+            capture,
+            this.preStack,
+            mountRefLanes.length,
+          ),
+        );
+      if (!preserved) {
+        const initialSnapshot = createViewportSnapshot(instance, this.preStack);
+        if (initialSnapshot) {
+          useZoomHistoryStore.getState().push(initialSnapshot);
+        }
+      }
     }
 
     this.host.__uplot = instance;
@@ -1368,6 +1503,16 @@ export class ViewportController {
       getLiveRenderState(capture, { referenceLaneCount: refLanes.length }),
       this.adapters,
     );
+    useViewportStore
+      .getState()
+      .setChannelYBounds(
+        collectUnstackedChannelBounds(
+          instance,
+          capture,
+          this.preStack,
+          refLanes.length,
+        ),
+      );
     useZoomHistoryStore.getState().setIsNavigating(false);
   }
 

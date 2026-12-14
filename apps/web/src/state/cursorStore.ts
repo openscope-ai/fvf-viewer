@@ -9,6 +9,7 @@
  */
 
 import { create } from "zustand";
+import type { WorkspaceCursorsState } from "../capture/workspaceState";
 import { useCursorDisplayStore } from "./cursorDisplayStore";
 
 export type CursorId = "C1" | "C2";
@@ -79,6 +80,11 @@ export interface CursorStoreState {
     nextChannel: string,
   ) => void;
 
+  applyWorkspaceCursors: (
+    cursors: WorkspaceCursorsState,
+    totalSamples: number,
+    validChannels: readonly string[],
+  ) => void;
   initForCapture: (totalSamples: number) => void;
   reset: () => void;
 }
@@ -363,6 +369,56 @@ export const useCursorStore = create<CursorStoreState>((set) => ({
         boundChannel: nextChannel,
         y1Value: r1 !== null ? nextMin + r1 * nextSpan : null,
         y2Value: r2 !== null ? nextMin + r2 * nextSpan : null,
+      };
+    }),
+
+  applyWorkspaceCursors: (cursors, totalSamples, validChannels) =>
+    set(() => {
+      const defaults = computeDefaultSampleIndices(totalSamples);
+      const c1SampleIndex =
+        totalSamples > 0
+          ? clampIndex(cursors.c1SampleIndex, totalSamples)
+          : defaults.c1Index;
+      const c2SampleIndex =
+        totalSamples > 0
+          ? clampIndex(cursors.c2SampleIndex, totalSamples)
+          : defaults.c2Index;
+      let selectedCursor: CursorId | null = cursors.selectedCursor;
+      if (selectedCursor === "C1" && !cursors.c1Active) {
+        selectedCursor = cursors.c2Active ? "C2" : null;
+      } else if (selectedCursor === "C2" && !cursors.c2Active) {
+        selectedCursor = cursors.c1Active ? "C1" : null;
+      }
+      let selectedYCursor: HorizontalCursorId | null = cursors.selectedYCursor;
+      if (selectedYCursor === "Y1" && !cursors.y1Active) {
+        selectedYCursor = cursors.y2Active ? "Y2" : null;
+      } else if (selectedYCursor === "Y2" && !cursors.y2Active) {
+        selectedYCursor = cursors.y1Active ? "Y1" : null;
+      }
+      const boundChannel =
+        cursors.boundChannel && validChannels.includes(cursors.boundChannel)
+          ? cursors.boundChannel
+          : null;
+      return {
+        c1Active: cursors.c1Active,
+        c2Active: cursors.c2Active,
+        selectedCursor,
+        c1SampleIndex,
+        c2SampleIndex,
+        y1Active: cursors.y1Active,
+        y2Active: cursors.y2Active,
+        selectedYCursor,
+        y1Value:
+          typeof cursors.y1Value === "number" &&
+          Number.isFinite(cursors.y1Value)
+            ? cursors.y1Value
+            : null,
+        y2Value:
+          typeof cursors.y2Value === "number" &&
+          Number.isFinite(cursors.y2Value)
+            ? cursors.y2Value
+            : null,
+        boundChannel,
       };
     }),
 

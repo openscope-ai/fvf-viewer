@@ -10,16 +10,31 @@ import { sanitizeFileNameDraft } from "./pngExportStore";
 export interface OswfExportStoreState {
   /** Custom download filename draft; empty falls back to `<capture-stem>.oswf`. */
   customFileName: string;
+  /** Whether to embed `workspace` view & cursor state in `.oswf` (ON by default, `#290`). */
+  includeWorkspace: boolean;
+  /** Whether to bundle active File 2 Reference Capture + aligned Δt (`#290`). */
+  includeReference: boolean;
   setCustomFileName: (name: string) => void;
+  setIncludeWorkspace: (include: boolean) => void;
+  setIncludeReference: (include: boolean) => void;
   reset: () => void;
 }
 
 export function createOswfExportStore() {
   return create<OswfExportStoreState>((set) => ({
     customFileName: "",
+    includeWorkspace: true,
+    includeReference: true,
     setCustomFileName: (name) =>
       set({ customFileName: sanitizeFileNameDraft(name) }),
-    reset: () => set({ customFileName: "" }),
+    setIncludeWorkspace: (includeWorkspace) => set({ includeWorkspace }),
+    setIncludeReference: (includeReference) => set({ includeReference }),
+    reset: () =>
+      set({
+        customFileName: "",
+        includeWorkspace: true,
+        includeReference: true,
+      }),
   }));
 }
 

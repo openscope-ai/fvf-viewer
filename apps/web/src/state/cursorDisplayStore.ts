@@ -179,6 +179,10 @@ export interface CursorDisplayStoreState {
   setBinding: (id: CursorId, binding: CursorBinding) => void;
   setDeltaLocked: (locked: boolean) => void;
   setFindFeature: (id: CursorId, feature: FeatureType) => void;
+  /** Applies per-capture workspace cursor display settings in-memory only (AC4). */
+  applyWorkspaceSettings: (settings: Partial<PersistedCursorDisplay>) => void;
+  /** Reloads device-local cursor display preferences from storage without writing. */
+  rehydrateFromStorage: () => void;
   reset: () => void;
 }
 
@@ -240,6 +244,20 @@ export function createCursorDisplayStore() {
           persist(next);
           return next;
         }),
+      applyWorkspaceSettings: (settings) =>
+        set(() => {
+          const base = defaultsCopy();
+          return {
+            timeUnit: settings.timeUnit ?? base.timeUnit,
+            frequencyUnit: settings.frequencyUnit ?? base.frequencyUnit,
+            voltageUnit: settings.voltageUnit ?? base.voltageUnit,
+            lineStyles: { ...base.lineStyles, ...settings.lineStyles },
+            bindings: { ...base.bindings, ...settings.bindings },
+            deltaLocked: settings.deltaLocked ?? base.deltaLocked,
+            findFeatures: { ...base.findFeatures, ...settings.findFeatures },
+          };
+        }),
+      rehydrateFromStorage: () => set(() => readStored()),
       reset: () => apply(defaultsCopy()),
     };
   });

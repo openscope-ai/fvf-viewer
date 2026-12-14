@@ -30,6 +30,14 @@ export interface CaptureStoreState {
   allocateTicket: (fileName?: string) => number;
   /** Transitions store to error if the ticket is still current. */
   failIngestion: (ticket: number, error: unknown, fileName?: string) => void;
+  /** Commits an already-parsed capture atomically if `ticket` is still current (`#290`). */
+  commitParsedCapture: (ticket: number, capture: ParsedCapture) => boolean;
+  /** Defers auto-commit on `parseBuffer` for a specific ticket so `CaptureSession` can finish async reference resampling first. */
+  deferCommitForTicket: (ticket: number) => void;
+  /** Clears deferred auto-commit flag for a ticket. */
+  clearDeferCommitForTicket: (ticket: number) => void;
+  /** Consumes the capture parsed during a deferred `parseBuffer` run for `ticket`. */
+  consumeDeferredCapture: (ticket: number) => ParsedCapture | null;
   /** Parses `buffer` through the worker; if ticket is provided, enforces that ticket across read and parse. */
   parseBuffer: (
     buffer: ArrayBuffer,
@@ -41,6 +49,8 @@ export interface CaptureStoreState {
 
 /** Monotonic ticket so a stale round-trip never clobbers a newer drop. */
 let parseSequence = 0;
+const deferredCommitTickets = new Set<number>();
+const deferredParsedCaptures = new Map<number, ParsedCapture>();
 
 export const useCaptureStore = create<CaptureStoreState>((set) => ({
   capture: null,
@@ -50,6 +60,7 @@ export const useCaptureStore = create<CaptureStoreState>((set) => ({
   currentTicket: () => parseSequence,
   allocateTicket: (fileName?: string) => {
     parseSequence += 1;
+    deferredParsedCaptures.clear();
     set({
       parseState: "parsing",
       fileName: fileName ?? null,
@@ -62,6 +73,8 @@ export const useCaptureStore = create<CaptureStoreState>((set) => ({
     if (ticket !== parseSequence) {
       return;
     }
+    deferredCommitTickets.delete(ticket);
+    deferredParsedCaptures.delete(ticket);
     const failure: CaptureError =
       error instanceof ParseWorkerError
         ? { code: error.code, message: error.message, details: error.details }
@@ -76,6 +89,27 @@ export const useCaptureStore = create<CaptureStoreState>((set) => ({
       error: failure,
       fileName: fileName ?? null,
     });
+  },
+  commitParsedCapture: (ticket: number, capture: ParsedCapture) => {
+    if (ticket !== parseSequence) {
+      return false;
+    }
+    deferredCommitTickets.delete(ticket);
+    deferredParsedCaptures.delete(ticket);
+    set({ capture, parseState: "success", error: null });
+    return true;
+  },
+  deferCommitForTicket: (ticket: number) => {
+    deferredCommitTickets.add(ticket);
+  },
+  clearDeferCommitForTicket: (ticket: number) => {
+    deferredCommitTickets.delete(ticket);
+    deferredParsedCaptures.delete(ticket);
+  },
+  consumeDeferredCapture: (ticket: number) => {
+    const cap = deferredParsedCaptures.get(ticket) ?? null;
+    deferredParsedCaptures.delete(ticket);
+    return cap;
   },
   parseBuffer: async (buffer, fileName, ticket) => {
     if (ticket === undefined) {
@@ -95,11 +129,17 @@ export const useCaptureStore = create<CaptureStoreState>((set) => ({
       if (ticket !== parseSequence) {
         return;
       }
+      if (deferredCommitTickets.has(ticket)) {
+        deferredParsedCaptures.set(ticket, capture);
+        return;
+      }
       set({ capture, parseState: "success", error: null });
     } catch (error) {
       if (ticket !== parseSequence) {
         return;
       }
+      deferredCommitTickets.delete(ticket);
+      deferredParsedCaptures.delete(ticket);
       const failure: CaptureError =
         error instanceof ParseWorkerError
           ? { code: error.code, message: error.message, details: error.details }
@@ -113,6 +153,8 @@ export const useCaptureStore = create<CaptureStoreState>((set) => ({
   },
   reset: () => {
     parseSequence += 1;
+    deferredCommitTickets.clear();
+    deferredParsedCaptures.clear();
     set({ capture: null, parseState: "idle", error: null, fileName: null });
   },
 }));

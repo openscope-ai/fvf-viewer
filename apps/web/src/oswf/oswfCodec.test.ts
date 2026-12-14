@@ -293,8 +293,11 @@ describe(".oswf v1 codec conformance", () => {
           futureChannelNote: "ignored on 1.x reader",
         },
       ],
-      workspace: { viewport: { xMin: 0, xMax: 1 } },
-      reference: { timeSlipSamples: 5 },
+      workspace: {
+        viewport: { x: { min: 0, max: 1 } },
+        futureWorkspaceField: true,
+      },
+      futureExtension: { customTag: "v1.9" },
       annotations: [
         {
           id: "a1",
@@ -659,5 +662,380 @@ describe(".oswf v1 codec conformance", () => {
         code: "oswf_invalid_manifest",
       });
     }
+  });
+});
+
+describe(".oswf v1.2 workspace & comparison conformance (#290)", () => {
+  async function loadHelpers() {
+    const [schema, encodeMod, decodeMod, zipMod] = await Promise.all([
+      import("./schema"),
+      import("./encode"),
+      import("./decode"),
+      import("./zip"),
+    ]);
+    return { ...schema, ...encodeMod, ...decodeMod, ...zipMod };
+  }
+
+  function makeTestCapture(
+    namePrefix: string,
+    channelNames: readonly string[],
+    sampleCount: number,
+    dt: number,
+  ) {
+    const timestamps = new Float32Array(sampleCount);
+    for (let i = 0; i < sampleCount; i += 1) {
+      timestamps[i] = i * dt;
+    }
+    const channels = channelNames.map((chName, idx) => {
+      const data = new Float32Array(sampleCount);
+      for (let i = 0; i < sampleCount; i += 1) {
+        data[i] = Math.sin(i * 0.4 + idx) * (idx + 1);
+      }
+      return {
+        id: chName,
+        name: chName,
+        label: `Input ${chName}`,
+        derived: false,
+        kind: "analog" as const,
+        data,
+      };
+    });
+    return {
+      timestamps,
+      channels,
+      derivedChannels: [],
+      warnings: [],
+      metadata: {
+        capturedAt: "2026-12-14T10:00:00Z",
+        timeAxis: {
+          kind: "uniform" as const,
+          t0: 0,
+          dt,
+          sampleCount,
+          unit: "s" as const,
+        },
+        samples: sampleCount,
+        deltaT: dt,
+        channels: channelNames.map((chName) => ({
+          id: chName,
+          name: chName,
+          label: `Input ${chName}`,
+          derived: false,
+          kind: "analog" as const,
+          samples: sampleCount,
+          deltaT: dt,
+          unit: "V",
+        })),
+        provenance: {
+          sourceFormat: "fluke-fvf" as const,
+          originalFileName: `${namePrefix}.fvf`,
+        },
+      },
+    };
+  }
+
+  it("round-trips v1.2.0 workspace, bundledReference, timeSlipSamples, and annotations without detaching live buffers", async () => {
+    const { OSWF_SCHEMA_VERSION_WORKSPACE, encodeOswf, decodeOswf, readZip } =
+      await loadHelpers();
+
+    const primary = makeTestCapture("primary", ["A", "B"], 16, 0.001);
+    const refCap = makeTestCapture("baseline", ["A", "B"], 12, 0.002);
+
+    const workspace = {
+      viewport: {
+        x: { min: 0.002, max: 0.011 },
+        y: {
+          A: { min: -1.5, max: 1.5 },
+          B: { min: -3, max: 3 },
+          "Ref-A": { min: -2, max: 2 },
+        },
+      },
+      activeChannels: ["A", "B"],
+      refActiveChannels: ["Ref-A"],
+      selectedChannel: "B",
+      solo: { key: "A", savedActive: ["A", "B"] },
+      stackMode: false,
+      laneWeights: { A: 2, B: 1 },
+      channelTransforms: {
+        B: { yScalePercent: 200, offset: 0.25 },
+        "Ref-A": { offset: -0.5 },
+      },
+      cursors: {
+        c1Active: true,
+        c2Active: true,
+        selectedCursor: "C2" as const,
+        c1SampleIndex: 3,
+        c2SampleIndex: 9,
+        y1Active: true,
+        y2Active: false,
+        selectedYCursor: "Y1" as const,
+        y1Value: 0.75,
+        y2Value: null,
+        boundChannel: "B",
+        deltaLocked: true,
+        bindings: { C1: "A" as const, C2: "B" as const },
+        timeUnit: "ms" as const,
+        frequencyUnit: "kHz" as const,
+        voltageUnit: "mV" as const,
+        lineStyles: { C1: "dashed" as const, C2: "dotted" as const },
+        findFeatures: { C1: "falling" as const, C2: "peak" as const },
+      },
+      measurements: {
+        open: true,
+        gatingMode: "full" as const,
+        showStats: true,
+      },
+    };
+
+    const bytes = await encodeOswf(
+      primary,
+      { channelNames: { A: "V_BUS" }, channelInvert: { A: true } },
+      {
+        originalFileName: "primary.fvf",
+        annotations: [
+          {
+            id: "bm-1",
+            sampleIndex: 5,
+            time: 0.005,
+            label: "Trigger knee",
+            channelId: "A",
+          },
+        ],
+        workspace,
+        reference: {
+          capture: refCap,
+          fileName: "baseline.fvf",
+          userEdits: {
+            channelNames: { A: "Ref Bus" },
+            channelInvert: { B: true },
+          },
+          timeSlipSamples: -4,
+        },
+      },
+    );
+
+    // Live TypedArrays must stay attached after encoding.
+    expect(primary.timestamps.byteLength).toBe(16 * 4);
+    expect(primary.channels[0]!.data.byteLength).toBe(16 * 4);
+    expect(refCap.timestamps.byteLength).toBe(12 * 4);
+    expect(refCap.channels[0]!.data.byteLength).toBe(12 * 4);
+
+    const zipEntries = await readZip(bytes);
+    expect([...zipEntries.keys()].some((k) => k.startsWith("data/ref/"))).toBe(
+      true,
+    );
+    const manifest = JSON.parse(
+      new TextDecoder().decode(zipEntries.get("manifest.json")!),
+    );
+    expect(manifest.schemaVersion).toBe(OSWF_SCHEMA_VERSION_WORKSPACE);
+    expect(manifest.reference.timeSlipSamples).toBe(-4);
+    expect(manifest.reference.fileName).toBe("baseline.fvf");
+
+    const decoded = await decodeOswf(bytes);
+    expect(decoded.workspace).toEqual(workspace);
+    expect(decoded.annotations).toHaveLength(1);
+    expect(decoded.annotations?.[0]?.label).toBe("Trigger knee");
+    expect(decoded.userEdits).toEqual({
+      channelNames: { A: "V_BUS" },
+      channelInvert: { A: true },
+    });
+
+    expect(decoded.bundledReference).toBeDefined();
+    expect(decoded.bundledReference?.fileName).toBe("baseline.fvf");
+    expect(decoded.bundledReference?.timeSlipSamples).toBe(-4);
+    expect(decoded.bundledReference?.capture.channels).toHaveLength(2);
+    expect(decoded.bundledReference?.capture.userEdits).toEqual({
+      channelNames: { A: "Ref Bus" },
+      channelInvert: { B: true },
+    });
+    expect(decoded.bundledReference?.capture.workspace).toBeUndefined();
+    expect(decoded.bundledReference?.capture.bundledReference).toBeUndefined();
+    expect(decoded.bundledReference?.capture.annotations).toBeUndefined();
+  });
+
+  it("emits 1.0.0 without workspace/annotations/reference and 1.1.0 with annotations only", async () => {
+    const {
+      OSWF_SCHEMA_VERSION,
+      OSWF_SCHEMA_VERSION_ANNOTATIONS,
+      OSWF_SCHEMA_VERSION_WORKSPACE,
+      encodeOswf,
+      readZip,
+    } = await loadHelpers();
+    const cap = makeTestCapture("cap", ["A"], 8, 0.001);
+
+    const dataOnlyZip = await readZip(await encodeOswf(cap, {}));
+    const dataOnlyManifest = JSON.parse(
+      new TextDecoder().decode(dataOnlyZip.get("manifest.json")!),
+    );
+    expect(dataOnlyManifest.schemaVersion).toBe(OSWF_SCHEMA_VERSION);
+    expect(dataOnlyManifest.workspace).toBeUndefined();
+    expect(dataOnlyManifest.reference).toBeUndefined();
+
+    const annOnlyZip = await readZip(
+      await encodeOswf(
+        cap,
+        {},
+        { annotations: [{ id: "b1", sampleIndex: 2, time: 0.002 }] },
+      ),
+    );
+    const annOnlyManifest = JSON.parse(
+      new TextDecoder().decode(annOnlyZip.get("manifest.json")!),
+    );
+    expect(annOnlyManifest.schemaVersion).toBe(OSWF_SCHEMA_VERSION_ANNOTATIONS);
+
+    const wsOnlyZip = await readZip(
+      await encodeOswf(
+        cap,
+        {},
+        { workspace: { stackMode: false, activeChannels: ["A"] } },
+      ),
+    );
+    const wsOnlyManifest = JSON.parse(
+      new TextDecoder().decode(wsOnlyZip.get("manifest.json")!),
+    );
+    expect(wsOnlyManifest.schemaVersion).toBe(OSWF_SCHEMA_VERSION_WORKSPACE);
+  });
+
+  it("rejects malformed workspace or reference sections, nested reference payloads, and stream collisions", async () => {
+    const { OswfError, encodeOswf, decodeOswf, readZip, createZip } =
+      await loadHelpers();
+    const primary = makeTestCapture("prim", ["A"], 6, 0.001);
+    const refCap = makeTestCapture("ref", ["A"], 6, 0.001);
+
+    const validBytes = await encodeOswf(
+      primary,
+      {},
+      {
+        workspace: { activeChannels: ["A"] },
+        reference: { capture: refCap, fileName: "ref.fvf", timeSlipSamples: 2 },
+      },
+    );
+    const baseFiles = await readZip(validBytes);
+    const baseManifest = JSON.parse(
+      new TextDecoder().decode(baseFiles.get("manifest.json")!),
+    );
+
+    const repackWith = async (
+      mutator: (m: Record<string, unknown>) => void,
+    ): Promise<ArrayBuffer> => {
+      const cloned = structuredClone(baseManifest) as Record<string, unknown>;
+      mutator(cloned);
+      const entries = [...baseFiles.entries()].map(([name, data]) => ({
+        name,
+        data:
+          name === "manifest.json"
+            ? new TextEncoder().encode(JSON.stringify(cloned))
+            : data,
+        compression: "store" as const,
+      }));
+      return createZip(entries);
+    };
+
+    const badWorkspace = await repackWith((m) => {
+      m.workspace = "not-an-object";
+    });
+    await expect(decodeOswf(badWorkspace)).rejects.toMatchObject({
+      name: "OswfError",
+      code: "oswf_invalid_manifest",
+    });
+
+    const badStackMode = await repackWith((m) => {
+      (m.workspace as Record<string, unknown>).stackMode = "true";
+    });
+    await expect(decodeOswf(badStackMode)).rejects.toBeInstanceOf(OswfError);
+
+    const badTimeSlip = await repackWith((m) => {
+      (m.reference as Record<string, unknown>).timeSlipSamples = "two";
+    });
+    await expect(decodeOswf(badTimeSlip)).rejects.toMatchObject({
+      code: "oswf_invalid_manifest",
+    });
+
+    const nestedWorkspace = await repackWith((m) => {
+      (m.reference as Record<string, unknown>).workspace = {};
+    });
+    await expect(decodeOswf(nestedWorkspace)).rejects.toMatchObject({
+      code: "oswf_invalid_manifest",
+    });
+
+    const nestedReference = await repackWith((m) => {
+      (m.reference as Record<string, unknown>).reference = {};
+    });
+    await expect(decodeOswf(nestedReference)).rejects.toMatchObject({
+      code: "oswf_invalid_manifest",
+    });
+
+    const withRefAnnotations = await repackWith((m) => {
+      (m.reference as Record<string, unknown>).annotations = [
+        { id: "nested-bm", sampleIndex: 1, time: 0.001 },
+      ];
+    });
+    const decodedRefWithAnn = await decodeOswf(withRefAnnotations);
+    expect(
+      decodedRefWithAnn.bundledReference?.capture.annotations,
+    ).toBeUndefined();
+
+    const collidingStream = await repackWith((m) => {
+      const ref = m.reference as { channels: Array<{ dataStream: string }> };
+      const primCh = (m.channels as Array<{ dataStream: string }>)[0]!;
+      ref.channels[0]!.dataStream = primCh.dataStream;
+    });
+    await expect(decodeOswf(collidingStream)).rejects.toMatchObject({
+      code: "oswf_invalid_manifest",
+    });
+  });
+
+  it("enforces OSWF_MAX_CHANNELS across combined primary and reference channels", async () => {
+    const {
+      OSWF_MAX_CHANNELS,
+      OSWF_SCHEMA_VERSION_WORKSPACE,
+      decodeOswf,
+      createZip,
+    } = await loadHelpers();
+
+    const makeChannel = (idx: number, prefix: string) => ({
+      id: `C${idx}`,
+      name: `C${idx}`,
+      label: `Ch ${idx}`,
+      kind: "analog",
+      unit: "V",
+      sampleCount: 4,
+      deltaT: 0.001,
+      dataStream: `${prefix}/ch${idx}.f32`,
+      encoding: "f32le",
+    });
+
+    const primaryCount = Math.floor(OSWF_MAX_CHANNELS / 2) + 1;
+    const refCount = OSWF_MAX_CHANNELS - primaryCount + 1;
+    const manifest = {
+      format: "oswf",
+      schemaVersion: OSWF_SCHEMA_VERSION_WORKSPACE,
+      capture: {
+        timeAxis: { kind: "uniform", t0: 0, dt: 0.001, sampleCount: 4 },
+      },
+      channels: Array.from({ length: primaryCount }, (_, i) =>
+        makeChannel(i, "data"),
+      ),
+      reference: {
+        timeSlipSamples: 0,
+        capture: {
+          timeAxis: { kind: "uniform", t0: 0, dt: 0.001, sampleCount: 4 },
+        },
+        channels: Array.from({ length: refCount }, (_, i) =>
+          makeChannel(i, "data/ref"),
+        ),
+      },
+    };
+
+    const buf = await createZip([
+      {
+        name: "manifest.json",
+        data: new TextEncoder().encode(JSON.stringify(manifest)),
+        compression: "store",
+      },
+    ]);
+    await expect(decodeOswf(buf)).rejects.toMatchObject({
+      code: "oswf_security_violation",
+    });
   });
 });

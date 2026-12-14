@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _This changelog records the public release history; releases appear here as they are published. Public history begins with 0.8.1._
 
+## [0.15.3] - 2026-12-14
+
+[v0.15.2...v0.15.3](https://github.com/openscope-ai/fvf-viewer/compare/v0.15.2...v0.15.3)
+
+### Added
+
+- End-to-end client-side session save and restore in `.oswf` v1.2.0 (`spec/oswf-v1.md`) and browser-local recent-captures continuity (Ref #290):
+  - Extended `Save .oswf ▾` (`SaveOswfPopover.tsx`) with a single `Include view & cursor state` toggle (`Include` ON by default, switchable to `Data only`) and, when a Reference Capture is active, a `Dataset` toggle (`With comparison` / `Primary only`) bundling File 2 and exact aligned Time Slip (`Δt`).
+  - Added `manifest.workspace` (`schemaVersion: "1.2.0"`) carrying viewport zoom bounds, channel visibility, Selected Channel, Solo, display transforms (`Y-scale %`, `offset`), Quick-Stack/Overlay + lane weights, `C1`/`C2`/`Y1`/`Y2` cursors (including `Δt` lock, bindings, units, styles), and Measurements panel config (`open`, `gatingMode`, `showStats`) alongside `#289` annotations and `#378` reversible `userEdits`.
+  - Restored `.oswf` workspace & bundled comparison captures atomically through `CaptureSession` without mutating device-local preferences (viewport theme, global palette, floating readout card position/collapsed state, zoom history, or CSV/PNG export preferences), while dropping a comparison-bundled `.oswf` into the Reference Capture slot ingests only its Primary capture.
+  - Added browser-local recent-captures continuity (`fvf.recent-captures` + IndexedDB blob cache capped at 8 captures / 50 MiB total / 15 MiB per file with silent LRU eviction, `fvf.local-sessions` 20-entry `localStorage` fallback, and a collapsible landing-only `RecentCapturesStrip` hidden when empty).
+
 ## [0.15.2] - 2026-12-11
 
 [v0.15.1...v0.15.2](https://github.com/openscope-ai/fvf-viewer/compare/v0.15.1...v0.15.2)
